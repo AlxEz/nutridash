@@ -917,18 +917,19 @@ function ModalShell({ title, onClose, children, wide }) {
 }
 
 /** Diálogo genérico "¿Estás seguro?" — usado por todas las acciones de eliminación de la app. */
-function ConfirmDialog({ message, onCancel, onConfirm }) {
+function ConfirmDialog({ message, onCancel, onConfirm, title = "Confirmar eliminación", confirmLabel = "Confirmar", tone = "danger" }) {
+  const danger = tone === "danger";
   return (
     <div onClick={onCancel} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 80, padding: 24 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "#2B2C30", borderRadius: 28, padding: 24, width: "100%", maxWidth: 340 }}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, marginBottom: 12 }}>
-          <AlertTriangle size={26} color="var(--danger)" />
-          <div style={{ fontWeight: 500, fontSize: 21 }}>Confirmar eliminación</div>
+          {danger ? <AlertTriangle size={26} color="var(--danger)" /> : <Copy size={26} color="var(--accent)" />}
+          <div style={{ fontWeight: 500, fontSize: 21, textAlign: "center" }}>{title}</div>
         </div>
         <div style={{ fontSize: 14, color: "var(--text-dim)", marginBottom: 22, lineHeight: 1.5, textAlign: "center" }}>{message}</div>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button onClick={onCancel} style={{ padding: "11px 20px", borderRadius: 100, border: "none", background: "transparent", color: "var(--accent)", fontWeight: 600, fontSize: 14, cursor: "pointer" }}>Cancelar</button>
-          <button onClick={onConfirm} style={{ padding: "11px 22px", borderRadius: 100, border: "none", background: "var(--danger)", color: "#0E1116", fontWeight: 600, fontSize: 14, cursor: "pointer" }}>Confirmar</button>
+          <button onClick={onConfirm} style={{ padding: "11px 22px", borderRadius: 100, border: "none", background: danger ? "var(--danger)" : "var(--accent)", color: "#0E1116", fontWeight: 600, fontSize: 14, cursor: "pointer" }}>{confirmLabel}</button>
         </div>
       </div>
     </div>
@@ -1149,6 +1150,7 @@ export default function NutriDash() {
   const notifiedTodayRef = useRef(new Set());
   const [nutritionHistory, setNutritionHistory] = useState(stored.nutritionHistory ?? []); // {date, meals, totals}
   const [calorieTargets, setCalorieTargets] = useState(stored.calorieTargets ?? {}); // { "YYYY-MM-DD": kcal objetivo vigente ese día }
+  const [dailyDefault, setDailyDefault] = useState(stored.dailyDefault ?? null); // plantilla: [{name, reminderTime, items:[...]}] que se carga sin marcar cada día nuevo
   const [historyOpenDate, setHistoryOpenDate] = useState(null);
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false);
 
@@ -1201,6 +1203,30 @@ export default function NutriDash() {
     setHistoryOpenDate(null);
     setAppView("nutricion");
     toast(`Comidas del ${formatDateEs(day.date)} copiadas a hoy`);
+  }
+
+  /** Crea las comidas de un día nuevo a partir de la plantilla (sin marcar, con ids nuevos). */
+  function buildMealsFromDefault(def) {
+    return def.map((d) => ({ id: uid(), name: d.name, reminderTime: d.reminderTime || "", completed: false, items: d.items.map((it) => ({ ...it, id: uid() })) }));
+  }
+
+  /** Guarda las comidas actuales como plantilla base. Editar un día después no la modifica. */
+  function saveDailyDefault() {
+    setDailyDefault(meals.map((m) => ({ name: m.name, reminderTime: m.reminderTime || "", items: m.items.map(({ id, ...rest }) => rest) })));
+    toast("Comidas predeterminadas guardadas");
+  }
+
+  /** Reemplaza las comidas de hoy por la plantilla (sin marcar). */
+  function loadDailyDefault() {
+    if (!dailyDefault || dailyDefault.length === 0) return;
+    setMeals(buildMealsFromDefault(dailyDefault));
+    setMealCount(dailyDefault.length);
+    toast("Comidas predeterminadas cargadas en hoy");
+  }
+
+  function clearDailyDefault() {
+    setDailyDefault(null);
+    toast("Plantilla quitada");
   }
 
   function removeHistoryDay(date) {
@@ -1258,7 +1284,7 @@ export default function NutriDash() {
   }
   const [stepsCompletedDates, setStepsCompletedDates] = useState(stored.stepsCompletedDates ?? (stored.stepsCompletedDate ? [stored.stepsCompletedDate] : [])); // Misión 3: fechas en que se marcó cumplida la meta de pasos
   const [restDayDates, setRestDayDates] = useState(stored.restDayDates ?? []); // fechas marcadas como descanso desde el acceso rápido (sin crear un día en un bloque)
-  const askConfirm = (message, onConfirm) => setConfirmState({ message, onConfirm });
+  const askConfirm = (message, onConfirm, opts = {}) => setConfirmState({ message, onConfirm, ...opts });
   const [account, setAccount] = useState(stored.account ?? { name: "", email: "", password: "" });
   const [showAccountModal, setShowAccountModal] = useState(false);
   const importInputRef = useRef(null);
@@ -1399,7 +1425,12 @@ export default function NutriDash() {
       const today = todayISO();
       if (nutritionDate === today) return;
       setNutritionHistory((prev) => [...prev, { date: nutritionDate, meals, totals }]);
-      setMeals((prev) => prev.map((m) => ({ ...m, items: [], completed: false })));
+      if (dailyDefault && dailyDefault.length > 0) {
+        setMeals(buildMealsFromDefault(dailyDefault));
+        setMealCount(dailyDefault.length);
+      } else {
+        setMeals((prev) => prev.map((m) => ({ ...m, items: [], completed: false })));
+      }
       setNutritionDate(today);
     }
     checkDailyReset();
@@ -1412,7 +1443,7 @@ export default function NutriDash() {
       window.removeEventListener("focus", checkDailyReset);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [nutritionDate, meals, totals]);
+  }, [nutritionDate, meals, totals, dailyDefault]);
 
   /** Recordatorios de comida: si la hora local coincide con la programada y la comida no está marcada, dispara una notificación nativa. */
   useEffect(() => {
@@ -2263,7 +2294,7 @@ export default function NutriDash() {
     return {
       profile, steps, gymDays, activityMode, generalActivityLevel, goal, deficitAmount, surplusAmount, proteinPerKg, fatPercent,
       foods, mealTemplates, mealCount, meals, account, weightLogs, measurementLogs, measurementFreq, recentFoodIds, stepsCompletedDates, restDayDates,
-      nutritionDate, nutritionHistory, calorieTargets,
+      nutritionDate, nutritionHistory, calorieTargets, dailyDefault,
       catalog, blocks, weeks, days, dayExercises, sets,
     };
   }
@@ -2328,6 +2359,7 @@ export default function NutriDash() {
     setNutritionDate(d.nutritionDate ?? nutritionDate);
     setNutritionHistory(d.nutritionHistory ?? nutritionHistory);
     setCalorieTargets(d.calorieTargets ?? calorieTargets);
+    setDailyDefault(d.dailyDefault ?? dailyDefault);
     setCatalog(d.catalog ?? catalog);
     setBlocks(d.blocks ?? blocks);
     setWeeks(d.weeks ?? weeks);
@@ -2343,13 +2375,13 @@ export default function NutriDash() {
     const data = {
       profile, steps, gymDays, activityMode, generalActivityLevel, goal, deficitAmount, surplusAmount, proteinPerKg, fatPercent,
       foods, mealTemplates, mealCount, meals, account, weightLogs, measurementLogs, measurementFreq, recentFoodIds, stepsCompletedDates, restDayDates,
-      nutritionDate, nutritionHistory, calorieTargets,
+      nutritionDate, nutritionHistory, calorieTargets, dailyDefault,
       catalog, blocks, weeks, days, dayExercises, sets,
     };
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
   }, [profile, steps, gymDays, activityMode, generalActivityLevel, goal, deficitAmount, surplusAmount, proteinPerKg, fatPercent,
       foods, mealTemplates, mealCount, meals, account, weightLogs, measurementLogs, measurementFreq, recentFoodIds, stepsCompletedDates, restDayDates,
-      nutritionDate, nutritionHistory, calorieTargets,
+      nutritionDate, nutritionHistory, calorieTargets, dailyDefault,
       catalog, blocks, weeks, days, dayExercises, sets]);
 
   return (
@@ -2599,6 +2631,42 @@ export default function NutriDash() {
             </div>
           </Panel>
 
+          <Panel>
+            <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 4 }}>Comidas predeterminadas</div>
+            <div style={{ fontSize: 12.5, color: "var(--text-dim)", lineHeight: 1.45, marginBottom: 12 }}>
+              {dailyDefault && dailyDefault.length > 0
+                ? `Cada día nuevo empieza con tus ${dailyDefault.length} comidas (${round(dailyDefault.reduce((a, d) => a + d.items.reduce((x, i) => x + i.kcal, 0), 0))} kcal), sin marcar. Puedes editar o agregar extras en un día sin cambiar la plantilla.`
+                : "Guarda tus comidas de hoy como base: cada día nuevo se cargarán solas, listas para palomear."}
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <button
+                onClick={() => {
+                  if (!meals.some((m) => m.items.length > 0)) { toast("Agrega alimentos a tus comidas primero"); return; }
+                  askConfirm(`Tus ${meals.length} comidas de hoy, con sus alimentos y recordatorios, se cargarán sin marcar cada día nuevo.${dailyDefault ? " Esto reemplaza tu plantilla anterior." : ""} Cambiar un día después no modifica la plantilla.`, saveDailyDefault, { title: "¿Guardar como predeterminadas?", confirmLabel: "Guardar", tone: "neutral" });
+                }}
+                style={dashedButtonStyle}
+              >
+                <Copy size={14} /> {dailyDefault ? "Actualizar con las comidas de hoy" : "Guardar comidas de hoy como predeterminadas"}
+              </button>
+              {dailyDefault && dailyDefault.length > 0 && (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    onClick={() => askConfirm("Las comidas de hoy se reemplazarán por tu plantilla, sin marcar. Lo que tengas registrado hoy se sustituye.", loadDailyDefault, { title: "¿Cargar comidas predeterminadas?", confirmLabel: "Cargar", tone: "neutral" })}
+                    style={{ ...dashedButtonStyle, flex: 1 }}
+                  >
+                    Cargar en hoy
+                  </button>
+                  <button
+                    onClick={() => askConfirm("Los días nuevos empezarán con las comidas vacías. Tus registros no cambian.", clearDailyDefault, { title: "¿Quitar plantilla?", confirmLabel: "Quitar" })}
+                    style={{ ...dashedButtonStyle, flex: 1, color: "var(--text-dim)" }}
+                  >
+                    Quitar plantilla
+                  </button>
+                </div>
+              )}
+            </div>
+          </Panel>
+
           {meals.map((meal) => {
             const mealTotal = meal.items.reduce((s, i) => s + i.kcal, 0);
             const mealMacros = meal.items.reduce((a, i) => ({ p: a.p + i.p, c: a.c + i.c, f: a.f + i.f, fiber: a.fiber + (i.fiber || 0) }), { p: 0, c: 0, f: 0, fiber: 0 });
@@ -2741,7 +2809,7 @@ export default function NutriDash() {
                             </div>
                           ))}
                           <button
-                            onClick={() => askConfirm(`Esto sumará los alimentos del ${formatDateEs(day.date)} a las comidas de hoy (se agregan a lo que ya tengas registrado, no se borra nada). ¿Continuar?`, () => copyHistoryDayToToday(day))}
+                            onClick={() => askConfirm(`Se copiarán las comidas del ${formatDateEs(day.date)} a tu registro de hoy. Los alimentos se suman a lo que ya tengas hoy; no se quita nada.`, () => copyHistoryDayToToday(day), { title: "¿Usar estas comidas hoy?", confirmLabel: "Copiar a hoy", tone: "neutral" })}
                             style={{ ...dashedButtonStyle, marginTop: 6 }}
                           >
                             <Copy size={14} /> Usar estas comidas hoy
@@ -4402,6 +4470,9 @@ export default function NutriDash() {
       {confirmState && (
         <ConfirmDialog
           message={confirmState.message}
+          title={confirmState.title}
+          confirmLabel={confirmState.confirmLabel}
+          tone={confirmState.tone}
           onCancel={() => setConfirmState(null)}
           onConfirm={() => { confirmState.onConfirm(); setConfirmState(null); }}
         />
