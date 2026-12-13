@@ -272,10 +272,11 @@ function daysSince(dateStr) {
 function dateDiffDays(fromDate, toDate) {
   return Math.round((new Date(`${toDate}T00:00:00`) - new Date(`${fromDate}T00:00:00`)) / 86400000);
 }
-/** Ventana de edición retroactiva de misiones: solo hoy y ayer (1 día de gracia). */
+/** Ventana de edición retroactiva de misiones: hoy y hasta 7 días atrás. */
+const EDIT_WINDOW_DAYS = 7;
 function isEditableDate(dateStr) {
   const today = todayISO();
-  return dateStr === today || dateStr === addDaysToDate(today, -1);
+  return dateStr <= today && dateStr >= addDaysToDate(today, -EDIT_WINDOW_DAYS);
 }
 
 /* ---- Frecuencia de control elegida por el usuario para "próxima medición" ---- */
@@ -306,10 +307,10 @@ const FIELD_TO_GUIDE = {
   bicepsIzq: "biceps", bicepsDer: "biceps", musloIzq: "muslos", musloDer: "muslos", pantorrillas: "pantorrillas",
 };
 
-const backBtnStyle = { background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 9, width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 };
-const iconBtnStyle = { background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 7, width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "var(--text-dim)" };
-const dashedButtonStyle = { width: "100%", padding: "10px", borderRadius: 9, border: "1px dashed var(--border)", background: "#0D0B14", color: "var(--accent)", fontWeight: 600, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 };
-const primaryButtonStyle = { width: "100%", padding: "11px", borderRadius: 9, border: "none", background: "var(--accent)", color: "#07060B", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 };
+const backBtnStyle = { background: "var(--panel2)", border: "none", borderRadius: "50%", width: 40, height: 40, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 };
+const iconBtnStyle = { background: "var(--panel2)", border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "var(--text-dim)" };
+const dashedButtonStyle = { width: "100%", padding: "12px", borderRadius: 100, border: "1px dashed var(--border)", background: "transparent", color: "var(--accent)", fontWeight: 600, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 };
+const primaryButtonStyle = { width: "100%", padding: "14px", borderRadius: 100, border: "none", background: "var(--accent)", color: "#0E1116", fontWeight: 600, fontSize: 14.5, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 };
 
 /** Fecha de HOY en YYYY-MM-DD según la hora LOCAL del dispositivo (no UTC). */
 const todayISO = () => {
@@ -391,74 +392,89 @@ function fatGuidance(goal) {
 }
 
 /* ---------------------------------------------------------
+   ANILLO DE PROGRESO (estilo Google Health)
+--------------------------------------------------------- */
+function ProgressRing({ pct, size = 200, stroke = 26, color = "var(--accent)", children }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const t = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(t);
+  }, []);
+  const r = 100 - stroke / 2 - 2;
+  const C = 2 * Math.PI * r;
+  const shown = mounted ? Math.min(Math.max(pct, 0), 100) : 0;
+  return (
+    <div style={{ position: "relative", width: "100%", maxWidth: size, aspectRatio: "1", margin: "0 auto" }}>
+      <svg viewBox="0 0 200 200" style={{ width: "100%", height: "100%", display: "block", transform: "rotate(-90deg)" }}>
+        <circle cx="100" cy="100" r={r} fill="none" stroke="var(--track)" strokeWidth={stroke} />
+        <circle
+          cx="100" cy="100" r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round"
+          strokeDasharray={`${(shown / 100) * C} ${C}`}
+          style={{ opacity: shown > 0 ? 1 : 0, transition: "stroke-dasharray .9s cubic-bezier(.2,0,0,1), opacity .2s ease" }}
+        />
+      </svg>
+      <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", padding: stroke * 1.4 }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ringColor(pct) {
+  if (pct >= 110) return "var(--danger)";
+  if (pct >= 100) return "var(--success)";
+  return "var(--accent)";
+}
+
+/** Tarjetas tonales de la pantalla "Hoy" (verde / gris / morado, como Pasos · Recuperación · Sueño). */
+const TILE_TONES = {
+  green: { bg: "#00513F", fg: "#8CF2D3", sub: "#A8E9D4", icon: "#003A2D" },
+  grey: { bg: "#34363A", fg: "#E3E3E3", sub: "#C4C7C5", icon: "#1F2023" },
+  purple: { bg: "#5B2F93", fg: "#F2E1FF", sub: "#E6CCFF", icon: "#3C1A6A" },
+};
+function StatTile({ tone, icon: Icon, label, value, onClick }) {
+  const t = TILE_TONES[tone];
+  return (
+    <button
+      onClick={onClick}
+      style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "10px 12px", borderRadius: 24, border: "none", background: t.bg, color: t.fg, cursor: onClick ? "pointer" : "default", textAlign: "left" }}
+    >
+      <div style={{ width: 44, height: 44, borderRadius: 16, background: t.icon, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <Icon size={22} color={t.fg} />
+      </div>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.2 }}>{label}</div>
+        <div style={{ fontSize: 13, color: t.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{value}</div>
+      </div>
+    </button>
+  );
+}
+
+function PillButton({ icon: Icon, children, onClick, full }) {
+  return (
+    <button
+      onClick={onClick}
+      style={{ flex: full ? "none" : 1, width: full ? "100%" : undefined, height: 54, borderRadius: 100, border: "none", background: "var(--accent-container)", color: "var(--on-accent-container)", fontSize: 16, fontWeight: 500, display: "flex", alignItems: "center", justifyContent: "center", gap: 10, cursor: "pointer" }}
+    >
+      <Icon size={22} /> {children}
+    </button>
+  );
+}
+
+/* ---------------------------------------------------------
    GAUGE — medidor tipo tanque de gasolina
 --------------------------------------------------------- */
 function CalorieGauge({ consumed, target }) {
   const pct = target > 0 ? (consumed / target) * 100 : 0;
-  const gaugeMax = 120;
-  const shown = Math.min(pct, gaugeMax);
-  const angle = 180 - (shown / gaugeMax) * 180;
-  const rad = (angle * Math.PI) / 180;
-  const cx = 150, cy = 152, rNeedle = 106, rArc = 122;
-  const tipX = cx + rNeedle * Math.cos(rad);
-  const tipY = cy - rNeedle * Math.sin(rad);
-
-  let needleColor = "var(--accent2)";
-  if (pct >= 100 && pct < 110) needleColor = "var(--accent)";
-  if (pct >= 110) needleColor = "var(--danger)";
-
-  const ticks = [25, 50, 75, 100];
-  const arcPoint = (p) => {
-    const a = 180 - (Math.min(p, gaugeMax) / gaugeMax) * 180;
-    const r = (a * Math.PI) / 180;
-    return [cx + rArc * Math.cos(r), cy - rArc * Math.sin(r)];
-  };
-
+  const color = ringColor(pct);
   return (
-    <div style={{ position: "relative", width: "100%", maxWidth: 320, margin: "0 auto" }}>
-      <svg viewBox="0 0 300 175" style={{ width: "100%", display: "block" }}>
-        <defs>
-          <linearGradient id="arcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#2A3244" />
-            <stop offset="55%" stopColor="var(--accent2)" />
-            <stop offset="85%" stopColor="var(--accent)" />
-            <stop offset="100%" stopColor="var(--danger)" />
-          </linearGradient>
-          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="3.2" result="blur" />
-            <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-          </filter>
-        </defs>
-        <path d="M 28 152 A 122 122 0 0 1 272 152" fill="none" stroke="#1E1929" strokeWidth="14" strokeLinecap="round" />
-        <path
-          d={`M 28 152 A 122 122 0 0 1 ${arcPoint(shown)[0].toFixed(2)} ${arcPoint(shown)[1].toFixed(2)}`}
-          fill="none" stroke="url(#arcGrad)" strokeWidth="14" strokeLinecap="round"
-        />
-        {ticks.map((t) => {
-          const a = 180 - (t / gaugeMax) * 180;
-          const r = (a * Math.PI) / 180;
-          const x1 = cx + 100 * Math.cos(r), y1 = cy - 100 * Math.sin(r);
-          const x2 = cx + 112 * Math.cos(r), y2 = cy - 112 * Math.sin(r);
-          const lx = cx + 88 * Math.cos(r), ly = cy - 88 * Math.sin(r);
-          return (
-            <g key={t}>
-              <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#4B5468" strokeWidth="2" />
-              <text x={lx} y={ly} fill="#6B7488" fontSize="9" fontFamily="'JetBrains Mono', monospace" textAnchor="middle" dominantBaseline="middle">{t}%</text>
-            </g>
-          );
-        })}
-        <line x1={cx} y1={cy} x2={tipX} y2={tipY} stroke={needleColor} strokeWidth="4" strokeLinecap="round" filter="url(#glow)" />
-        <circle cx={cx} cy={cy} r="9" fill="#07060B" stroke={needleColor} strokeWidth="3" />
-      </svg>
-      <div style={{ textAlign: "center", marginTop: -8 }}>
-        <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 34, fontWeight: 700, color: "var(--text)", letterSpacing: 1 }}>
-          {round(consumed)} <span style={{ fontSize: 15, color: "var(--text-dim)" }}>/ {round(target)} kcal</span>
-        </div>
-        <div style={{ fontSize: 12, color: pct > 105 ? "var(--danger)" : "var(--text-dim)", marginTop: 2, textTransform: "uppercase", letterSpacing: 1.5 }}>
-          {pct > 105 ? `Excedido +${round(consumed - target)} kcal` : `Restan ${round(Math.max(target - consumed, 0))} kcal`}
-        </div>
+    <ProgressRing pct={pct} size={250} color={color}>
+      <div style={{ fontSize: 46, fontWeight: 500, lineHeight: 1, color: "var(--text)" }}>{round(consumed)}</div>
+      <div style={{ fontSize: 13, color: "var(--text-dim)", marginTop: 6 }}>de {round(target)} kcal</div>
+      <div style={{ fontSize: 13, fontWeight: 600, marginTop: 8, color: pct > 105 ? "var(--danger)" : color }}>
+        {pct > 105 ? `Excedido +${round(consumed - target)} kcal` : `Restan ${round(Math.max(target - consumed, 0))} kcal`}
       </div>
-    </div>
+    </ProgressRing>
   );
 }
 
@@ -495,8 +511,8 @@ function SimpleTrendChart({ points, unit, gid }) {
         ))}
       </svg>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-dim)", marginTop: 4 }}>
-        <span>{formatDateEs(sorted[0].date)} · {round(min, 1)}{unit}</span>
-        <span>{formatDateEs(sorted[sorted.length - 1].date)} · {round(max, 1)}{unit}</span>
+        <span>{formatDateEs(sorted[0].date)} · {round(vals[0], 1)}{unit}</span>
+        <span>{formatDateEs(sorted[sorted.length - 1].date)} · {round(vals[vals.length - 1], 1)}{unit}</span>
       </div>
     </div>
   );
@@ -516,8 +532,8 @@ const SECONDARY_SET_WEIGHT = 0.5; // una serie de un ejercicio donde el grupo es
 
 function muscleZoneColor(count) {
   const t = Math.min(count / VOLUME_CAP, 1);
-  const base = [26, 23, 36];      // neutro (0 series)
-  const active = [139, 92, 246];  // var(--accent)
+  const base = [42, 43, 47];      // neutro (0 series)
+  const active = [168, 199, 250]; // var(--accent)
   const rgb = base.map((b, i) => Math.round(b + (active[i] - b) * t));
   return `rgb(${rgb.join(",")})`;
 }
@@ -588,7 +604,7 @@ const BACK_ZONES = [
 // silueta neutra low-poly: cabeza, tronco con cintura, brazos y piernas con quiebre — decorativa, sin conteo
 function BodySilhouette() {
   return (
-    <g fill="#14121C" stroke="#2E293D" strokeWidth="1.3">
+    <g fill="#26272B" stroke="#3A3C41" strokeWidth="1.3">
       <polygon points="80,8 90,11 93,20 90,30 70,30 67,20 70,11" />
       <polygon points="74,30 86,30 84,41 76,41" />
       <polygon points="45,42 115,42 112,120 100,195 60,195 48,120" />
@@ -607,7 +623,7 @@ function BodySilhouette() {
 function ZonePoly({ d, fill, glow }) {
   return (
     <g filter={glow ? "url(#bodyGlow)" : undefined}>
-      <polygon points={d} fill={fill} stroke="#4B4658" strokeWidth="1" strokeLinejoin="round" />
+      <polygon points={d} fill={fill} stroke="#5C5F65" strokeWidth="1" strokeLinejoin="round" />
       <polygon points={shrinkPoly(d, 0.5)} fill="#FFFFFF" opacity="0.07" />
     </g>
   );
@@ -624,12 +640,12 @@ function BodyFigure({ zones, offsetX, title }) {
         return z.parts.map((p, i) => (
           <g key={`${z.group}-${i}`}>
             <ZonePoly d={p.d} fill={fill} glow={glow} />
-            <circle cx={p.lx} cy={p.ly} r="7.5" fill="#0A0810CC" stroke={fill} strokeWidth="1.2" />
-            <text x={p.lx} y={p.ly + 2.7} textAnchor="middle" fontSize="7.5" fontFamily="'JetBrains Mono', monospace" fill="#D8D4E6" fontWeight="700">{round(count, 1)}</text>
+            <circle cx={p.lx} cy={p.ly} r="7.5" fill="#0E1116CC" stroke={fill} strokeWidth="1.2" />
+            <text x={p.lx} y={p.ly + 2.7} textAnchor="middle" fontSize="7.5" fontFamily="var(--font)" fill="#C4C7C5" fontWeight="700">{round(count, 1)}</text>
           </g>
         ));
       })}
-      <text x="80" y="372" textAnchor="middle" fontSize="11" fill="#6B7488" fontFamily="'Rajdhani', sans-serif" fontWeight="700" letterSpacing="1">{title}</text>
+      <text x="80" y="372" textAnchor="middle" fontSize="11" fill="#9AA0A6" fontFamily="var(--font)" fontWeight="700" letterSpacing="1">{title}</text>
     </g>
   );
 }
@@ -655,13 +671,13 @@ function MuscleBodyMap({ volumeMap }) {
    GUÍA VISUAL DE PUNTOS DE MEDICIÓN — frente + espalda
 --------------------------------------------------------- */
 function GuideMarker({ point, marker, active, onSelect }) {
-  const color = active ? "var(--accent)" : "#5A5468";
+  const color = active ? "var(--accent)" : "#6F7378";
   const props = { onClick: () => onSelect(point.key), style: { cursor: "pointer" } };
   if (marker.cx !== undefined) {
     return (
       <g {...props}>
         {active && <circle cx={marker.cx} cy={marker.cy} r="10" fill="none" stroke="var(--accent)" strokeWidth="1.5" opacity="0.5" />}
-        <circle cx={marker.cx} cy={marker.cy} r="5" fill={color} stroke="#07060B" strokeWidth="1.5" />
+        <circle cx={marker.cx} cy={marker.cy} r="5" fill={color} stroke="#0E1116" strokeWidth="1.5" />
       </g>
     );
   }
@@ -682,12 +698,12 @@ function MeasurementGuideMap({ activeKey, onSelect }) {
       <g>
         <BodySilhouette />
         {front.map((p) => p.markers.map((m, i) => <GuideMarker key={`${p.key}-${i}`} point={p} marker={m} active={activeKey === p.key} onSelect={onSelect} />))}
-        <text x="80" y="372" textAnchor="middle" fontSize="11" fill="#6B7488" fontFamily="'Rajdhani', sans-serif" fontWeight="700" letterSpacing="1">FRENTE</text>
+        <text x="80" y="372" textAnchor="middle" fontSize="11" fill="#9AA0A6" fontFamily="var(--font)" fontWeight="700" letterSpacing="1">FRENTE</text>
       </g>
       <g transform="translate(180,0)">
         <BodySilhouette />
         {back.map((p) => p.markers.map((m, i) => <GuideMarker key={`${p.key}-${i}`} point={p} marker={m} active={activeKey === p.key} onSelect={onSelect} />))}
-        <text x="80" y="372" textAnchor="middle" fontSize="11" fill="#6B7488" fontFamily="'Rajdhani', sans-serif" fontWeight="700" letterSpacing="1">ESPALDA</text>
+        <text x="80" y="372" textAnchor="middle" fontSize="11" fill="#9AA0A6" fontFamily="var(--font)" fontWeight="700" letterSpacing="1">ESPALDA</text>
       </g>
     </svg>
   );
@@ -696,17 +712,20 @@ function MeasurementGuideMap({ activeKey, onSelect }) {
 function MacroBar({ icon: Icon, label, consumed, target, color }) {
   const pct = target > 0 ? Math.min((consumed / target) * 100, 100) : 0;
   return (
-    <div style={{ marginBottom: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
-          <Icon size={13} color={color} /> {label}
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 7 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 500, color: "var(--text)" }}>
+          <span style={{ width: 28, height: 28, borderRadius: 10, background: `color-mix(in srgb, ${color} 16%, transparent)`, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+            <Icon size={15} color={color} />
+          </span>
+          {label}
         </div>
-        <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12.5, color: "var(--text)" }}>
-          {round(consumed)}g <span style={{ color: "var(--text-dim)" }}>/ {round(target)}g</span>
+        <div style={{ fontSize: 13.5, color: "var(--text)" }}>
+          {round(consumed)} <span style={{ color: "var(--text-dim)" }}>/ {round(target)} g</span>
         </div>
       </div>
-      <div style={{ height: 8, borderRadius: 5, background: "#1E1929", overflow: "hidden" }}>
-        <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 5, transition: "width .3s ease", boxShadow: `0 0 8px ${color}` }} />
+      <div style={{ height: 10, borderRadius: 6, background: "var(--track)", overflow: "hidden" }}>
+        <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 6, transition: "width .6s cubic-bezier(.2,0,0,1)" }} />
       </div>
     </div>
   );
@@ -729,7 +748,7 @@ function FoodIcon({ food, size = 36 }) {
   }
   const category = foodCategory(food);
   return (
-    <div style={{ width: size, height: size, borderRadius: "50%", background: `${MACRO_ICON_COLOR[category]}1A`, border: `1px solid ${MACRO_ICON_COLOR[category]}55`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+    <div style={{ width: size, height: size, borderRadius: "50%", background: `color-mix(in srgb, ${MACRO_ICON_COLOR[category]} 10%, transparent)`, border: `1px solid color-mix(in srgb, ${MACRO_ICON_COLOR[category]} 33%, transparent)`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
       <CategoryIcon category={category} size={size * 0.5} />
     </div>
   );
@@ -766,8 +785,8 @@ function SwipeableItem({ children, onSwipeRight, onSwipeLeft }) {
   }
 
   return (
-    <div style={{ position: "relative", overflow: "hidden", borderRadius: 8 }}>
-      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 14px", fontSize: 11, fontWeight: 700 }}>
+    <div style={{ position: "relative", overflow: "hidden", borderRadius: 18 }}>
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 14px", fontSize: 11, fontWeight: 600 }}>
         <span style={{ color: "var(--accent2)", opacity: Math.min(dragX / SWIPE_THRESHOLD, 1) }}>✎ Editar cantidad</span>
         <span style={{ color: "var(--danger)", opacity: Math.min(-dragX / SWIPE_THRESHOLD, 1) }}>Eliminar 🗑</span>
       </div>
@@ -793,19 +812,19 @@ function SwipeableItem({ children, onSwipeRight, onSwipeLeft }) {
    UI COMPARTIDA
 --------------------------------------------------------- */
 function Panel({ children, style }) {
-  return <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 14, padding: 16, ...style }}>{children}</div>;
+  return <div style={{ background: "var(--panel)", borderRadius: 28, padding: 18, ...style }}>{children}</div>;
 }
 function Field({ label, children }) {
   return (
     <label style={{ display: "block", marginBottom: 14 }}>
-      <div style={{ fontSize: 11.5, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>{label}</div>
+      <div style={{ fontSize: 12.5, fontWeight: 500, color: "var(--text-dim)", marginBottom: 6, marginLeft: 4 }}>{label}</div>
       {children}
     </label>
   );
 }
 function TipBox({ children }) {
   return (
-    <div style={{ display: "flex", gap: 8, marginTop: 6, padding: "9px 10px", background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 8 }}>
+    <div style={{ display: "flex", gap: 8, marginTop: 6, padding: "9px 10px", background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 18 }}>
       <Lightbulb size={14} color="var(--accent)" style={{ flexShrink: 0, marginTop: 1 }} />
       <div style={{ fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.5 }}>{children}</div>
     </div>
@@ -813,11 +832,11 @@ function TipBox({ children }) {
 }
 
 const inputStyle = {
-  width: "100%", background: "#0D0B14", border: "1px solid var(--border)", borderRadius: 8,
-  padding: "9px 11px", color: "var(--text)", fontFamily: "'JetBrains Mono', monospace",
+  width: "100%", background: "var(--field)", border: "1px solid transparent", borderRadius: 16,
+  padding: "11px 14px", color: "var(--text)", fontFamily: "var(--font)",
   fontSize: 14, outline: "none", boxSizing: "border-box",
 };
-const selectStyle = { ...inputStyle, fontFamily: "'Inter', sans-serif" };
+const selectStyle = { ...inputStyle, fontFamily: "var(--font)" };
 
 function ToggleGroup({ options, value, onChange }) {
   return (
@@ -829,11 +848,11 @@ function ToggleGroup({ options, value, onChange }) {
             key={opt.value}
             onClick={() => onChange(opt.value)}
             style={{
-              flex: "1 1 auto", minWidth: 90, padding: "10px 12px", borderRadius: 9,
+              flex: "1 1 auto", minWidth: 90, padding: "10px 12px", borderRadius: 18,
               border: `1px solid ${active ? opt.color || "var(--accent)" : "var(--border)"}`,
-              background: active ? `${opt.color || "var(--accent)"}1A` : "#0D0B14",
+              background: active ? `color-mix(in srgb, ${opt.color || "var(--accent)"} 10%, transparent)` : "var(--field)",
               color: active ? opt.color || "var(--accent)" : "var(--text-dim)",
-              fontWeight: active ? 700 : 500, fontSize: 13, cursor: "pointer", transition: "all .15s ease",
+              fontWeight: active ? 600 : 500, fontSize: 13, cursor: "pointer", transition: "all .15s ease",
             }}
           >
             <div>{opt.label}</div>
@@ -871,27 +890,27 @@ function ModalShell({ title, onClose, children, wide }) {
   }
 
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(5,7,11,0.72)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 50, backdropFilter: "blur(2px)" }}>
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 50 }}>
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          background: "var(--panel)", border: "1px solid var(--border)", borderRadius: "18px 18px 0 0",
+          background: "var(--panel)", borderRadius: "28px 28px 0 0",
           width: "100%", maxWidth: wide ? 520 : 460,
           maxHeight: keyboardInset > 0 ? `calc(88vh - ${keyboardInset}px)` : "88vh",
           display: "flex", flexDirection: "column",
-          boxShadow: "0 -8px 30px rgba(0,0,0,0.5)",
           transform: `translateY(-${keyboardInset}px)`,
           transition: "transform .2s ease, max-height .2s ease",
           paddingBottom: "env(safe-area-inset-bottom)",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 18px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
-          <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 17, letterSpacing: 0.5 }}>{title}</div>
-          <button onClick={onClose} style={{ background: "#1E1929", border: "none", borderRadius: 8, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
-            <X size={16} color="var(--text-dim)" />
+        <div style={{ width: 32, height: 4, borderRadius: 2, background: "var(--track)", margin: "10px auto 0", flexShrink: 0 }} />
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 20px 12px", flexShrink: 0 }}>
+          <div style={{ fontWeight: 500, fontSize: 20 }}>{title}</div>
+          <button onClick={onClose} style={{ background: "var(--panel2)", border: "none", borderRadius: "50%", width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
+            <X size={18} color="var(--text-dim)" />
           </button>
         </div>
-        <div onFocus={handleFocus} style={{ padding: 18, overflowY: "auto", WebkitOverflowScrolling: "touch" }}>{children}</div>
+        <div onFocus={handleFocus} style={{ padding: "4px 20px 20px", overflowY: "auto", WebkitOverflowScrolling: "touch" }}>{children}</div>
       </div>
     </div>
   );
@@ -900,16 +919,16 @@ function ModalShell({ title, onClose, children, wide }) {
 /** Diálogo genérico "¿Estás seguro?" — usado por todas las acciones de eliminación de la app. */
 function ConfirmDialog({ message, onCancel, onConfirm }) {
   return (
-    <div onClick={onCancel} style={{ position: "fixed", inset: 0, background: "rgba(5,7,11,0.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 80, padding: 24 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 16, padding: 20, width: "100%", maxWidth: 340, boxShadow: "0 12px 40px rgba(0,0,0,0.5)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-          <AlertTriangle size={18} color="var(--danger)" />
-          <div style={{ fontWeight: 700, fontSize: 15, fontFamily: "'Rajdhani', sans-serif" }}>Confirmar eliminación</div>
+    <div onClick={onCancel} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 80, padding: 24 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: "#2B2C30", borderRadius: 28, padding: 24, width: "100%", maxWidth: 340 }}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, marginBottom: 12 }}>
+          <AlertTriangle size={26} color="var(--danger)" />
+          <div style={{ fontWeight: 500, fontSize: 21 }}>Confirmar eliminación</div>
         </div>
-        <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 18, lineHeight: 1.5 }}>{message}</div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={onCancel} style={{ flex: 1, padding: "10px", borderRadius: 9, border: "1px solid var(--border)", background: "transparent", color: "var(--text)", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Cancelar</button>
-          <button onClick={onConfirm} style={{ flex: 1, padding: "10px", borderRadius: 9, border: "none", background: "var(--danger)", color: "#0A0810", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Confirmar</button>
+        <div style={{ fontSize: 14, color: "var(--text-dim)", marginBottom: 22, lineHeight: 1.5, textAlign: "center" }}>{message}</div>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <button onClick={onCancel} style={{ padding: "11px 20px", borderRadius: 100, border: "none", background: "transparent", color: "var(--accent)", fontWeight: 600, fontSize: 14, cursor: "pointer" }}>Cancelar</button>
+          <button onClick={onConfirm} style={{ padding: "11px 22px", borderRadius: 100, border: "none", background: "var(--danger)", color: "#0E1116", fontWeight: 600, fontSize: 14, cursor: "pointer" }}>Confirmar</button>
         </div>
       </div>
     </div>
@@ -917,7 +936,7 @@ function ConfirmDialog({ message, onCancel, onConfirm }) {
 }
 
 /** Cronómetro de descanso flotante y compacto — inicio/pausa/reinicio + accesos +30s / +1m. */
-const timerBtnStyle = { flex: 1, padding: "7px 0", borderRadius: 8, border: "1px solid var(--border)", background: "var(--panel2)", color: "var(--text)", fontSize: 11.5, fontWeight: 600, cursor: "pointer" };
+const timerBtnStyle = { flex: 1, padding: "7px 0", borderRadius: 18, border: "1px solid var(--border)", background: "var(--panel2)", color: "var(--text)", fontSize: 11.5, fontWeight: 600, cursor: "pointer" };
 
 function RestTimer() {
   const [seconds, setSeconds] = useState(90);
@@ -943,21 +962,21 @@ function RestTimer() {
   return (
     <div style={{ position: "fixed", bottom: 84, right: 18, zIndex: 45 }}>
       {expanded && (
-        <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 14, padding: 12, marginBottom: 10, boxShadow: "0 8px 24px rgba(0,0,0,0.45)", width: 172 }}>
-          <div style={{ textAlign: "center", fontFamily: "'JetBrains Mono', monospace", fontSize: 28, fontWeight: 700, color: seconds === 0 ? "var(--danger)" : "var(--text)", marginBottom: 10 }}>{mm}:{ss}</div>
+        <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 24, padding: 12, marginBottom: 10, boxShadow: "0 8px 24px rgba(0,0,0,0.45)", width: 172 }}>
+          <div style={{ textAlign: "center", fontFamily: "var(--font)", fontSize: 28, fontWeight: 600, color: seconds === 0 ? "var(--danger)" : "var(--text)", marginBottom: 10 }}>{mm}:{ss}</div>
           <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
             <button onClick={() => setSeconds((s) => s + 30)} style={timerBtnStyle}>+30s</button>
             <button onClick={() => setSeconds((s) => s + 60)} style={timerBtnStyle}>+1m</button>
           </div>
           <div style={{ display: "flex", gap: 6 }}>
-            <button onClick={() => setRunning((r) => !r)} style={{ ...timerBtnStyle, flex: 2, background: "var(--accent)", color: "#07060B", border: "none" }}>{running ? "Pausar" : "Iniciar"}</button>
+            <button onClick={() => setRunning((r) => !r)} style={{ ...timerBtnStyle, flex: 2, background: "var(--accent)", color: "#0E1116", border: "none" }}>{running ? "Pausar" : "Iniciar"}</button>
             <button onClick={() => { setRunning(false); setSeconds(90); }} style={timerBtnStyle}><RotateCcw size={13} /></button>
           </div>
         </div>
       )}
       <button
         onClick={() => setExpanded((e) => !e)}
-        style={{ width: 52, height: 52, borderRadius: "50%", border: "none", background: running ? "var(--accent)" : "var(--panel)", boxShadow: "0 6px 18px rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: running ? "#07060B" : "var(--text)", marginLeft: "auto" }}
+        style={{ width: 56, height: 56, borderRadius: 18, border: "none", background: running ? "var(--accent)" : "var(--accent-container)", boxShadow: "0 6px 18px rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: running ? "#0E1116" : "var(--on-accent-container)", marginLeft: "auto" }}
         title="Cronómetro de descanso"
       >
         {expanded ? <X size={20} /> : <TimerIcon size={20} />}
@@ -978,8 +997,7 @@ function BottomBar({ active, onNavigate }) {
     <div
       style={{
         position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 40,
-        background: "rgba(18,15,27,0.78)", backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
-        borderTop: "1px solid rgba(255,255,255,0.09)",
+        background: "var(--navbg)",
         paddingBottom: "env(safe-area-inset-bottom)",
         display: "flex", justifyContent: "space-around", alignItems: "center",
       }}
@@ -992,13 +1010,14 @@ function BottomBar({ active, onNavigate }) {
             onClick={() => onNavigate(key)}
             style={{
               flex: 1, background: "none", border: "none", cursor: "pointer",
-              display: "flex", flexDirection: "column", alignItems: "center", gap: 3,
-              padding: "10px 4px 8px", color: isActive ? "var(--accent)" : "var(--text-dim)",
-              opacity: isActive ? 1 : 0.75, transition: "color .15s ease, opacity .15s ease",
+              display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
+              padding: "10px 4px 12px", color: isActive ? "var(--text)" : "var(--text-dim)",
             }}
           >
-            <Icon size={21} strokeWidth={isActive ? 2.4 : 2} />
-            <span style={{ fontSize: 10, fontWeight: isActive ? 700 : 500, fontFamily: "'Rajdhani', sans-serif", letterSpacing: 0.3 }}>{label}</span>
+            <span style={{ width: 64, height: 32, borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", background: isActive ? "var(--accent-container)" : "transparent", color: isActive ? "var(--on-accent-container)" : "var(--text-dim)", transition: "background .25s cubic-bezier(.2,0,0,1)" }}>
+              <Icon size={23} strokeWidth={isActive ? 2.3 : 2} />
+            </span>
+            <span style={{ fontSize: 12, fontWeight: isActive ? 600 : 500 }}>{label}</span>
           </button>
         );
       })}
@@ -1008,9 +1027,9 @@ function BottomBar({ active, onNavigate }) {
 
 
 const CAL_LEVEL_STYLE = {
-  excelente: { background: "var(--success)", color: "#07060B" },
-  parcial: { background: "var(--fat)", color: "#07060B" },
-  ninguna: { background: "var(--danger)33", color: "var(--danger)" },
+  excelente: { background: "var(--success)", color: "#0E1116" },
+  parcial: { background: "var(--fat)", color: "#0E1116" },
+  ninguna: { background: "color-mix(in srgb, var(--danger) 20%, transparent)", color: "var(--danger)" },
 };
 
 function ConsistencyCalendar({ getDayStatus, onSelectDate }) {
@@ -1028,7 +1047,7 @@ function ConsistencyCalendar({ getDayStatus, onSelectDate }) {
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
         <button onClick={() => setViewDate(new Date(year, month - 1, 1))} style={iconBtnStyle}><ChevronLeft size={14} /></button>
-        <div style={{ fontSize: 12.5, fontWeight: 700, textTransform: "capitalize" }}>{monthLabel}</div>
+        <div style={{ fontSize: 12.5, fontWeight: 600, textTransform: "capitalize" }}>{monthLabel}</div>
         <button onClick={() => setViewDate(new Date(year, month + 1, 1))} style={iconBtnStyle}><ChevronRight size={14} /></button>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4, marginBottom: 4 }}>
@@ -1047,8 +1066,8 @@ function ConsistencyCalendar({ getDayStatus, onSelectDate }) {
               onClick={editable ? () => onSelectDate(dateStr) : undefined}
               title={editable ? "Toca para editar tus misiones" : status ? `${status.met}/3 misiones` : "Sin datos"}
               style={{
-                aspectRatio: "1", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center",
-                fontSize: 10.5, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700,
+                aspectRatio: "1", borderRadius: 18, display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: 10.5, fontFamily: "var(--font)", fontWeight: 600,
                 border: dateStr === todayStr ? "1.5px solid var(--accent)" : editable ? "1px dashed var(--accent2)" : "1px solid var(--border)",
                 cursor: editable ? "pointer" : "default",
                 ...style,
@@ -1062,7 +1081,7 @@ function ConsistencyCalendar({ getDayStatus, onSelectDate }) {
       <div style={{ display: "flex", gap: 12, marginTop: 10, fontSize: 10, color: "var(--text-dim)", flexWrap: "wrap" }}>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}><span style={{ width: 8, height: 8, borderRadius: 2, background: "var(--success)", display: "inline-block" }} />Excelente (3/3)</span>
         <span style={{ display: "flex", alignItems: "center", gap: 4 }}><span style={{ width: 8, height: 8, borderRadius: 2, background: "var(--fat)", display: "inline-block" }} />Parcial (1-2)</span>
-        <span style={{ display: "flex", alignItems: "center", gap: 4 }}><span style={{ width: 8, height: 8, borderRadius: 2, background: "var(--danger)33", border: "1px solid var(--danger)", display: "inline-block" }} />Ninguna</span>
+        <span style={{ display: "flex", alignItems: "center", gap: 4 }}><span style={{ width: 8, height: 8, borderRadius: 2, background: "color-mix(in srgb, var(--danger) 20%, transparent)", border: "1px solid var(--danger)", display: "inline-block" }} />Ninguna</span>
       </div>
     </div>
   );
@@ -1129,6 +1148,7 @@ export default function NutriDash() {
   const [notifPermission, setNotifPermission] = useState(typeof Notification !== "undefined" ? Notification.permission : "unsupported");
   const notifiedTodayRef = useRef(new Set());
   const [nutritionHistory, setNutritionHistory] = useState(stored.nutritionHistory ?? []); // {date, meals, totals}
+  const [calorieTargets, setCalorieTargets] = useState(stored.calorieTargets ?? {}); // { "YYYY-MM-DD": kcal objetivo vigente ese día }
   const [historyOpenDate, setHistoryOpenDate] = useState(null);
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false);
 
@@ -1158,7 +1178,7 @@ export default function NutriDash() {
     });
   }
 
-  /** Marca/desmarca el check de una comida ya archivada en el historial (solo hoy/ayer). Recalcula los totales de ese día. */
+  /** Marca/desmarca el check de una comida ya archivada en el historial (últimos 7 días). Recalcula los totales de ese día. */
   function toggleHistoryMealCompleted(date, mealId) {
     if (!isEditableDate(date)) return;
     setNutritionHistory((prev) => prev.map((day) => {
@@ -1168,7 +1188,7 @@ export default function NutriDash() {
       newMeals.filter((m) => m.completed).forEach((m) => m.items.forEach((it) => { newTotals.kcal += it.kcal; newTotals.p += it.p; newTotals.c += it.c; newTotals.f += it.f; }));
       return { ...day, meals: newMeals, totals: newTotals };
     }));
-    toast("Misión de ayer actualizada correctamente");
+    toast("Misión actualizada correctamente");
   }
 
   /** Suma los alimentos de un día del historial a las comidas de HOY (por posición de comida) y regresa a Nutrición. */
@@ -1189,11 +1209,11 @@ export default function NutriDash() {
   }
 
   /** Misión 3: marca/desmarca el cumplimiento de pasos de HOY, acumulando historial para el calendario. */
-  /** Misión 3: marca/desmarca pasos de una fecha (hoy o ayer). Días más viejos quedan bloqueados. */
+  /** Misión 3: marca/desmarca pasos de una fecha (últimos 7 días). Días más viejos quedan bloqueados. */
   function toggleStepsForDate(dateStr) {
     if (!isEditableDate(dateStr)) return;
     setStepsCompletedDates((prev) => (prev.includes(dateStr) ? prev.filter((d) => d !== dateStr) : [...prev, dateStr]));
-    if (dateStr !== todayISO()) toast("Misión de ayer actualizada correctamente");
+    if (dateStr !== todayISO()) toast("Misión actualizada correctamente");
   }
   function toggleStepsToday() {
     toggleStepsForDate(todayISO());
@@ -1354,6 +1374,24 @@ export default function NutriDash() {
     meals.filter((meal) => meal.completed).forEach((meal) => meal.items.forEach((it) => { kcal += it.kcal; p += it.p; c += it.c; f += it.f; fiber += it.fiber || 0; }));
     return { kcal, p, c, f, fiber };
   }, [meals]);
+
+  /** Guarda la meta calórica vigente del día en curso; los días pasados conservan la que tenían. */
+  useEffect(() => {
+    if (!(targetCalories > 0)) return;
+    const v = Math.round(targetCalories);
+    setCalorieTargets((prev) => (prev[nutritionDate] === v ? prev : { ...prev, [nutritionDate]: v }));
+  }, [targetCalories, nutritionDate]);
+
+  /** Meta calórica de una fecha: la guardada ese día, o la más cercana registrada, o la actual si no hay registro. */
+  function targetFor(dateStr) {
+    if (dateStr === nutritionDate) return targetCalories;
+    if (calorieTargets[dateStr] != null) return calorieTargets[dateStr];
+    const keys = Object.keys(calorieTargets).sort();
+    const before = keys.filter((k) => k < dateStr).pop();
+    if (before) return calorieTargets[before];
+    const after = keys.find((k) => k > dateStr);
+    return after ? calorieTargets[after] : targetCalories;
+  }
 
   /** Reseteo diario: si cambió la fecha LOCAL, archiva el día anterior a nutritionHistory y limpia el checklist/comidas de hoy. */
   useEffect(() => {
@@ -1981,8 +2019,9 @@ export default function NutriDash() {
     const nutriTotals = dateStr === nutritionDate ? totals : nutritionHistory.find((h) => h.date === dateStr)?.totals;
     if (!nutriTotals) return null;
 
-    const tol = Math.max(100, targetCalories * 0.05);
-    const nutritionMet = Math.abs(nutriTotals.kcal - targetCalories) <= tol;
+    const dayTarget = targetFor(dateStr);
+    const tol = Math.max(100, dayTarget * 0.05);
+    const nutritionMet = Math.abs(nutriTotals.kcal - dayTarget) <= tol;
 
     const scheduledDay = days.find((d) => d.date === dateStr);
     const trainingMet = restDayDates.includes(dateStr) || !scheduledDay || scheduledDay.isRestDay || !!scheduledDay.completed;
@@ -2070,16 +2109,16 @@ export default function NutriDash() {
   function toggleDayCompleted(dayId) {
     const day = days.find((d) => d.id === dayId);
     if (!day) return;
-    if (!isEditableDate(day.date)) { toast("Solo puedes editar el día de hoy o ayer"); return; }
+    if (!isEditableDate(day.date)) { toast("Solo puedes editar los últimos 7 días"); return; }
     setDays((prev) => prev.map((d) => (d.id === dayId ? { ...d, completed: !d.completed } : d)));
-    if (day.date !== todayISO()) toast("Misión de ayer actualizada correctamente");
+    if (day.date !== todayISO()) toast("Misión actualizada correctamente");
   }
 
-  /** Marca/desmarca hoy o ayer como día de descanso "rápido" (sin crear un día dentro de un bloque). */
+  /** Marca/desmarca un día (últimos 7) como día de descanso "rápido" (sin crear un día dentro de un bloque). */
   function toggleQuickRestDay(dateStr) {
     if (!isEditableDate(dateStr)) return;
     setRestDayDates((prev) => (prev.includes(dateStr) ? prev.filter((d) => d !== dateStr) : [...prev, dateStr]));
-    toast(dateStr === todayISO() ? "Día de descanso registrado" : "Misión de ayer actualizada correctamente");
+    toast(dateStr === todayISO() ? "Día de descanso registrado" : "Misión actualizada correctamente");
   }
   function confirmEditDay() {
     if (!editDayItem) return;
@@ -2224,7 +2263,7 @@ export default function NutriDash() {
     return {
       profile, steps, gymDays, activityMode, generalActivityLevel, goal, deficitAmount, surplusAmount, proteinPerKg, fatPercent,
       foods, mealTemplates, mealCount, meals, account, weightLogs, measurementLogs, measurementFreq, recentFoodIds, stepsCompletedDates, restDayDates,
-      nutritionDate, nutritionHistory,
+      nutritionDate, nutritionHistory, calorieTargets,
       catalog, blocks, weeks, days, dayExercises, sets,
     };
   }
@@ -2288,6 +2327,7 @@ export default function NutriDash() {
     setRestDayDates(d.restDayDates ?? restDayDates);
     setNutritionDate(d.nutritionDate ?? nutritionDate);
     setNutritionHistory(d.nutritionHistory ?? nutritionHistory);
+    setCalorieTargets(d.calorieTargets ?? calorieTargets);
     setCatalog(d.catalog ?? catalog);
     setBlocks(d.blocks ?? blocks);
     setWeeks(d.weeks ?? weeks);
@@ -2303,84 +2343,72 @@ export default function NutriDash() {
     const data = {
       profile, steps, gymDays, activityMode, generalActivityLevel, goal, deficitAmount, surplusAmount, proteinPerKg, fatPercent,
       foods, mealTemplates, mealCount, meals, account, weightLogs, measurementLogs, measurementFreq, recentFoodIds, stepsCompletedDates, restDayDates,
-      nutritionDate, nutritionHistory,
+      nutritionDate, nutritionHistory, calorieTargets,
       catalog, blocks, weeks, days, dayExercises, sets,
     };
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
   }, [profile, steps, gymDays, activityMode, generalActivityLevel, goal, deficitAmount, surplusAmount, proteinPerKg, fatPercent,
       foods, mealTemplates, mealCount, meals, account, weightLogs, measurementLogs, measurementFreq, recentFoodIds, stepsCompletedDates, restDayDates,
-      nutritionDate, nutritionHistory,
+      nutritionDate, nutritionHistory, calorieTargets,
       catalog, blocks, weeks, days, dayExercises, sets]);
 
   return (
     <div style={{
-      "--bg": "#07060B", "--panel": "#120F1B", "--panel2": "#1A1524", "--border": "#2B2438",
-      "--accent": "#8B5CF6", "--accent2": "#C084FC", "--success": "#34D399", "--protein": "#E85D75", "--carbs": "#5CACFF",
-      "--fat": "#FFC857", "--text": "#F3F1EA", "--text-dim": "#8A93A6", "--danger": "#FF5C5C",
-      background: "var(--bg)", minHeight: "100vh", fontFamily: "'Inter', sans-serif",
-      color: "var(--text)", padding: "18px 14px 92px", boxSizing: "border-box",
+      "--top": "#1F2023", "--sheet": "#131314", "--navbg": "#1B1C1F", "--bg": "#131314",
+      "--panel": "#1E1F22", "--panel2": "#2A2B2F", "--field": "#2B2C30", "--track": "#36373C", "--border": "#303135",
+      "--accent": "#A8C7FA", "--accent2": "#6FDDB9", "--accent-container": "#004A77", "--on-accent-container": "#C2E7FF",
+      "--success": "#6DD58C", "--protein": "#F48FB1", "--carbs": "#8AB4F8", "--fat": "#FDD663",
+      "--text": "#E3E3E3", "--text-dim": "#A9ADB3", "--danger": "#FF8A80",
+      "--font": "'Google Sans Flex', 'Google Sans', 'Roboto Flex', 'Roboto', system-ui, sans-serif",
+      background: "var(--sheet)", minHeight: "100vh", fontFamily: "var(--font)", fontVariantNumeric: "tabular-nums",
+      color: "var(--text)", padding: "18px 14px 96px", boxSizing: "border-box",
     }}>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400;500;600&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Flex:wght@400..700&display=swap');
         * { box-sizing: border-box; }
+        button { font-family: inherit; -webkit-tap-highlight-color: transparent; }
+        button:active { filter: brightness(1.15); }
+        input, select, textarea { font-family: inherit; }
         input:focus, select:focus { border-color: var(--accent) !important; }
-        ::selection { background: var(--accent); color: #07060B; }
+        button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        ::selection { background: var(--accent); color: #0E1116; }
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
       `}</style>
 
       <div style={{ maxWidth: 460, margin: "0 auto" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {appView !== "inicio" && (
-              <button onClick={() => setAppView("inicio")} style={backBtnStyle}><ArrowLeft size={16} color="var(--text-dim)" /></button>
-            )}
-            <div style={{ width: 38, height: 38, borderRadius: 10, background: "linear-gradient(135deg, var(--accent), #5B21B6)", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 16px rgba(139,92,246,0.4)", flexShrink: 0 }}>
-              <GaugeIcon size={20} color="#07060B" strokeWidth={2.5} />
-            </div>
-            <div>
-              <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 21, letterSpacing: 0.5, lineHeight: 1 }}>
-                Test<span style={{ color: "var(--accent)" }}>App</span>
-              </div>
-              <div style={{ fontSize: 10.5, color: "var(--text-dim)", letterSpacing: 1.5, textTransform: "uppercase" }}>
-                {appView === "inicio" && "Menú principal"}
+        <div style={{ background: "var(--top)", margin: "-18px -14px 0", padding: appView === "inicio" ? "18px 14px 6px" : "18px 14px 46px", position: "relative" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 48 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+              {appView !== "inicio" ? (
+                <button onClick={() => setAppView("inicio")} style={{ ...backBtnStyle, background: "var(--panel2)" }}><ArrowLeft size={20} color="var(--text)" /></button>
+              ) : (
+                <div style={{ width: 44, height: 44, borderRadius: 16, background: "var(--accent-container)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  <GaugeIcon size={22} color="var(--on-accent-container)" />
+                </div>
+              )}
+              <div style={{ fontSize: 22, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {appView === "inicio" && "TestApp"}
                 {appView === "perfil" && "Datos"}
-                {appView === "nutricion" && "Tablero de nutrición"}
-                {appView === "entrenamiento" && "Tablero de entrenamiento"}
+                {appView === "nutricion" && "Nutrición"}
+                {appView === "entrenamiento" && "Entrenamiento"}
                 {appView === "progreso" && "Progreso corporal"}
               </div>
             </div>
+            {appView === "inicio" && (
+              <button onClick={() => setShowAccountModal(true)} title="Cuenta" style={{ width: 46, height: 46, borderRadius: "50%", padding: 3, border: "none", background: "conic-gradient(#4285F4 0 25%, #34A853 0 50%, #FBBC05 0 75%, #EA4335 0)", cursor: "pointer", flexShrink: 0 }}>
+                <div style={{ width: "100%", height: "100%", borderRadius: "50%", background: "var(--panel2)", border: "2px solid var(--top)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <User size={20} color="var(--text)" />
+                </div>
+              </button>
+            )}
           </div>
-          {appView === "inicio" && (
-            <button onClick={() => setShowAccountModal(true)} title="Cuenta" style={{ width: 40, height: 40, borderRadius: "50%", border: "1px solid var(--border)", background: "var(--panel)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
-              <User size={18} color="var(--text-dim)" />
-            </button>
-          )}
+          {appView !== "inicio" && <div style={{ position: "absolute", left: 0, right: 0, bottom: -1, height: 28, background: "var(--sheet)", borderRadius: "28px 28px 0 0" }} />}
         </div>
 
         {/* -------------------- PANTALLA: INICIO -------------------- */}
         {appView === "inicio" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {[
-            { key: "perfil", title: "Datos", sub: "Tus datos y objetivo", icon: User },
-          ].map(({ key, title, sub, icon: Icon }) => (
-            <button
-              key={key}
-              onClick={() => setAppView(key)}
-              style={{
-                display: "flex", alignItems: "center", gap: 14, textAlign: "left",
-                padding: "20px 18px", borderRadius: 16, border: "1px solid var(--border)",
-                background: "var(--panel)", cursor: "pointer", color: "var(--text)",
-              }}
-            >
-              <div style={{ width: 52, height: 52, borderRadius: 14, background: "linear-gradient(135deg, var(--accent), #5B21B6)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: "0 0 16px rgba(139,92,246,0.3)" }}>
-                <Icon size={24} color="#07060B" />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 18 }}>{title}</div>
-                <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>{sub}</div>
-              </div>
-              <ChevronRight size={20} color="var(--text-dim)" />
-            </button>
-          ))}
 
           {(() => {
             const kcalLeft = Math.max(targetCalories - totals.kcal, 0);
@@ -2406,17 +2434,45 @@ export default function NutriDash() {
 
             return (
               <>
+                <div style={{ background: "var(--top)", margin: "0 -14px", padding: "6px 14px 50px", position: "relative" }}>
+                  <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", margin: "2px 6px 14px" }}>
+                    <div style={{ fontSize: 30, fontWeight: 500 }}>Hoy</div>
+                    <div style={{ fontSize: 13, color: "var(--text-dim)", textTransform: "capitalize" }}>{new Date().toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" })}</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                    <div style={{ flex: "0 0 47%", minWidth: 0 }}>
+                      <ProgressRing pct={targetCalories > 0 ? (totals.kcal / targetCalories) * 100 : 0} size={210} color={ringColor(targetCalories > 0 ? (totals.kcal / targetCalories) * 100 : 0)}>
+                        <div style={{ fontSize: 32, fontWeight: 500, lineHeight: 1 }}>{round(totals.kcal)}</div>
+                        <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>de {round(targetCalories)} kcal</div>
+                      </ProgressRing>
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+                      <StatTile tone="green" icon={UtensilsCrossed} label="Comidas" value={`${mealsDone} de ${mealCount}`} onClick={() => setAppView("nutricion")} />
+                      <StatTile tone="grey" icon={Dumbbell} label="Entreno" value={quickRestToday ? "Descanso" : trainingMissionDone ? "Completado" : todaysWorkout ? "Pendiente hoy" : nextWorkout ? nextWorkout.when : "Sin plan"} onClick={() => setAppView("entrenamiento")} />
+                      <StatTile tone="purple" icon={Footprints} label="Pasos" value={stepsMissionDone ? "Meta cumplida" : `Meta ${steps.toLocaleString("es-MX")}`} />
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
+                    <PillButton icon={Plus} onClick={() => setAppView("nutricion")}>Registrar</PillButton>
+                    <PillButton icon={Dumbbell} onClick={() => setAppView("entrenamiento")}>Iniciar</PillButton>
+                  </div>
+                  <div style={{ marginTop: 10 }}>
+                    <PillButton icon={User} full onClick={() => setAppView("perfil")}>Datos</PillButton>
+                  </div>
+                  <div style={{ position: "absolute", left: 0, right: 0, bottom: -1, height: 28, background: "var(--sheet)", borderRadius: "28px 28px 0 0" }} />
+                </div>
+
                 <Panel>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 13, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font)", fontWeight: 600, fontSize: 13, color: "var(--text-dim)" }}>
                       <UtensilsCrossed size={14} color="var(--accent)" /> Hoy en nutrición
                     </div>
-                    {nutritionMissionDone && <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: "var(--success)" }}><CheckCircle2 size={14} /> Misión cumplida</span>}
+                    {nutritionMissionDone && <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 600, color: "var(--success)" }}><CheckCircle2 size={14} /> Misión cumplida</span>}
                   </div>
                   {overBudget && !nutritionMissionDone ? (
-                    <div style={{ fontSize: 14, fontWeight: 700, color: "var(--danger)" }}>Te pasaste por {round(totals.kcal - targetCalories)} kcal</div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: "var(--danger)" }}>Te pasaste por {round(totals.kcal - targetCalories)} kcal</div>
                   ) : (
-                    <div style={{ fontSize: 14, fontWeight: 700, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                       {nutritionMissionDone ? (
                         <span style={{ color: "var(--text)" }}>Dentro de tu rango de {round(kcalTolerance)} kcal <span style={{ color: "var(--success)" }}>✓</span></span>
                       ) : (
@@ -2435,20 +2491,20 @@ export default function NutriDash() {
                 </Panel>
 
                 <Panel>
-                  <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 13, marginBottom: 8, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font)", fontWeight: 600, fontSize: 13, marginBottom: 8, color: "var(--text-dim)" }}>
                     <Dumbbell size={14} color="var(--accent)" /> Entrenamiento
                   </div>
                   {quickRestToday ? (
-                    <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)", display: "flex", alignItems: "center", gap: 6 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text)", display: "flex", alignItems: "center", gap: 6 }}>
                       <Moon size={15} color="var(--accent2)" /> Hoy: Día de descanso <CheckCircle2 size={14} color="var(--success)" />
                     </div>
                   ) : nextWorkout ? (
                     trainingMissionDone ? (
-                      <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)", display: "flex", alignItems: "center", gap: 6 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text)", display: "flex", alignItems: "center", gap: 6 }}>
                         <CheckCircle2 size={15} color="var(--success)" /> Entrenamiento de hoy logrado — {nextWorkout.day.name || "Día"}
                       </div>
                     ) : (
-                      <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 600 }}>
                         Próximo entreno: <span style={{ color: "var(--accent2)" }}>{nextWorkout.when} — {nextWorkout.day.name || "Día"}</span>
                       </div>
                     )
@@ -2458,7 +2514,7 @@ export default function NutriDash() {
                   {todaysWorkout && !quickRestToday && (
                     <button
                       onClick={() => toggleDayCompleted(todaysWorkout.id)}
-                      style={{ marginTop: 10, width: "100%", padding: "8px", borderRadius: 8, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontWeight: 700, fontSize: 12, background: trainingMissionDone ? "var(--success)" : "var(--panel2)", color: trainingMissionDone ? "#07060B" : "var(--text-dim)" }}
+                      style={{ marginTop: 10, width: "100%", padding: "8px", borderRadius: 18, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontWeight: 600, fontSize: 12, background: trainingMissionDone ? "var(--success)" : "var(--panel2)", color: trainingMissionDone ? "#0E1116" : "var(--text-dim)" }}
                     >
                       {trainingMissionDone ? <CheckCircle2 size={14} /> : <Circle size={14} />}
                       {trainingMissionDone ? "Completado hoy" : "Marcar como completado"}
@@ -2467,7 +2523,7 @@ export default function NutriDash() {
                   {!todaysWorkout && (
                     <button
                       onClick={() => toggleQuickRestDay(todayStr)}
-                      style={{ marginTop: 10, width: "100%", padding: "8px", borderRadius: 8, border: quickRestToday ? "none" : "1px dashed var(--border)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontWeight: 700, fontSize: 12, background: quickRestToday ? "var(--success)" : "transparent", color: quickRestToday ? "#07060B" : "var(--accent2)" }}
+                      style={{ marginTop: 10, width: "100%", padding: "8px", borderRadius: 18, border: quickRestToday ? "none" : "1px dashed var(--border)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontWeight: 600, fontSize: 12, background: quickRestToday ? "var(--success)" : "transparent", color: quickRestToday ? "#0E1116" : "var(--accent2)" }}
                     >
                       {quickRestToday ? <CheckCircle2 size={14} /> : <Moon size={13} />}
                       {quickRestToday ? "Día de descanso ✓ (toca para deshacer)" : "Es mi día de descanso 💤"}
@@ -2476,13 +2532,13 @@ export default function NutriDash() {
                 </Panel>
 
                 <Panel>
-                  <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 13, marginBottom: 8, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font)", fontWeight: 600, fontSize: 13, marginBottom: 8, color: "var(--text-dim)" }}>
                     <Footprints size={14} color="var(--accent)" /> Pasos diarios
                   </div>
                   <div style={{ fontSize: 12.5, color: "var(--text-dim)", marginBottom: 10 }}>Meta configurada en Datos: {steps.toLocaleString("es-MX")} pasos</div>
                   <button
                     onClick={toggleStepsToday}
-                    style={{ width: "100%", padding: "9px", borderRadius: 8, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontWeight: 700, fontSize: 12.5, background: stepsMissionDone ? "var(--success)" : "var(--panel2)", color: stepsMissionDone ? "#07060B" : "var(--text-dim)" }}
+                    style={{ width: "100%", padding: "9px", borderRadius: 18, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontWeight: 600, fontSize: 12.5, background: stepsMissionDone ? "var(--success)" : "var(--panel2)", color: stepsMissionDone ? "#0E1116" : "var(--text-dim)" }}
                   >
                     {stepsMissionDone ? <CheckCircle2 size={15} /> : <Circle size={15} />}
                     {stepsMissionDone ? "Meta de pasos cumplida hoy ✓" : "¿Cumpliste tu meta de pasos hoy?"}
@@ -2493,7 +2549,7 @@ export default function NutriDash() {
           })()}
 
           <Panel>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 13, marginBottom: 12, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font)", fontWeight: 600, fontSize: 13, marginBottom: 12, color: "var(--text-dim)" }}>
               <CalendarClock size={14} color="var(--accent)" /> Calendario de consistencia
             </div>
             <ConsistencyCalendar getDayStatus={getDayMissionStatus} onSelectDate={setEditMissionsDate} />
@@ -2515,7 +2571,7 @@ export default function NutriDash() {
 
           <button
             onClick={() => { setShowFoodEditor(true); setEditFoodSearch(""); setEditingFood(null); }}
-            style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", padding: "8px", borderRadius: 9, border: "1px dashed var(--accent2)55", background: "var(--accent2)0D", color: "var(--accent2)", fontWeight: 600, fontSize: 12, cursor: "pointer" }}
+            style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", padding: "8px", borderRadius: 18, border: "1px dashed color-mix(in srgb, var(--accent2) 33%, transparent)", background: "color-mix(in srgb, var(--accent2) 5%, transparent)", color: "var(--accent2)", fontWeight: 600, fontSize: 12, cursor: "pointer" }}
           >
             <Pencil size={13} /> Editar valores de un alimento
           </button>
@@ -2535,7 +2591,7 @@ export default function NutriDash() {
                 </div>
               </div>
               {notifPermission !== "granted" && notifPermission !== "unsupported" && (
-                <button onClick={requestNotificationPermission} style={{ flexShrink: 0, padding: "8px 12px", borderRadius: 8, border: "none", background: "var(--accent)", color: "#07060B", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+                <button onClick={requestNotificationPermission} style={{ flexShrink: 0, padding: "8px 12px", borderRadius: 18, border: "none", background: "var(--accent)", color: "#0E1116", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>
                   Activar
                 </button>
               )}
@@ -2555,9 +2611,9 @@ export default function NutriDash() {
                   <input
                     value={meal.name}
                     onChange={(e) => renameMeal(meal.id, e.target.value)}
-                    style={{ background: "transparent", border: "none", outline: "none", color: "var(--text)", fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 16, padding: 0, minWidth: 0, flex: 1, textDecoration: meal.completed ? "line-through" : "none", opacity: meal.completed ? 0.75 : 1 }}
+                    style={{ background: "transparent", border: "none", outline: "none", color: "var(--text)", fontFamily: "var(--font)", fontWeight: 600, fontSize: 16, padding: 0, minWidth: 0, flex: 1, textDecoration: meal.completed ? "line-through" : "none", opacity: meal.completed ? 0.75 : 1 }}
                   />
-                  <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, color: "var(--text-dim)", flexShrink: 0 }}>{round(mealTotal)} kcal</div>
+                  <div style={{ fontFamily: "var(--font)", fontSize: 13, color: "var(--text-dim)", flexShrink: 0 }}>{round(mealTotal)} kcal</div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
                   <Bell size={11} color="var(--text-dim)" />
@@ -2569,7 +2625,7 @@ export default function NutriDash() {
                   />
                   <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{meal.reminderTime ? "recordatorio" : "sin recordatorio"}</span>
                 </div>
-                <div style={{ display: "flex", gap: 10, fontSize: 11, fontFamily: "'JetBrains Mono', monospace", marginBottom: 10 }}>
+                <div style={{ display: "flex", gap: 10, fontSize: 11, fontFamily: "var(--font)", marginBottom: 10 }}>
                   <span style={{ color: "var(--protein)" }}>P {round(mealMacros.p)}g</span>
                   <span style={{ color: "var(--carbs)" }}>C {round(mealMacros.c)}g</span>
                   <span style={{ color: "var(--fat)" }}>G {round(mealMacros.f)}g</span>
@@ -2624,11 +2680,11 @@ export default function NutriDash() {
                 onClick={() => setHistoryPanelOpen((o) => !o)}
                 style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", marginBottom: historyPanelOpen ? 10 : 0 }}
               >
-                <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, color: "var(--text-dim)" }}>
                   Historial de días pasados
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                  <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "'JetBrains Mono', monospace" }}>{nutritionHistory.length} día{nutritionHistory.length !== 1 ? "s" : ""}</span>
+                  <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font)" }}>{nutritionHistory.length} día{nutritionHistory.length !== 1 ? "s" : ""}</span>
                   {historyPanelOpen ? <ChevronUp size={16} color="var(--text-dim)" /> : <ChevronDown size={16} color="var(--text-dim)" />}
                 </div>
               </div>
@@ -2636,24 +2692,25 @@ export default function NutriDash() {
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {[...nutritionHistory].sort((a, b) => b.date.localeCompare(a.date)).map((day) => {
                   const open = historyOpenDate === day.date;
-                  const tol = Math.max(100, targetCalories * 0.05);
-                  const fulfilled = Math.abs(day.totals.kcal - targetCalories) <= tol;
+                  const dayTarget = targetFor(day.date);
+                  const tol = Math.max(100, dayTarget * 0.05);
+                  const fulfilled = Math.abs(day.totals.kcal - dayTarget) <= tol;
                   return (
-                    <div key={day.date} style={{ border: "1px solid var(--border)", borderRadius: 10, background: "var(--panel2)", overflow: "hidden" }}>
+                    <div key={day.date} style={{ border: "1px solid var(--border)", borderRadius: 18, background: "var(--panel2)", overflow: "hidden" }}>
                       <div onClick={() => setHistoryOpenDate(open ? null : day.date)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", cursor: "pointer" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                           <div style={{ fontSize: 13, fontWeight: 600, flexShrink: 0 }}>{formatDateEs(day.date)}</div>
                           <span style={{
-                            fontSize: 9.5, fontWeight: 700, padding: "2px 7px", borderRadius: 20, flexShrink: 0,
+                            fontSize: 9.5, fontWeight: 600, padding: "2px 7px", borderRadius: 28, flexShrink: 0,
                             color: fulfilled ? "var(--success)" : "var(--fat)",
-                            background: fulfilled ? "var(--success)1A" : "var(--fat)1A",
-                            border: `1px solid ${fulfilled ? "var(--success)" : "var(--fat)"}55`,
+                            background: fulfilled ? "color-mix(in srgb, var(--success) 10%, transparent)" : "color-mix(in srgb, var(--fat) 10%, transparent)",
+                            border: `1px solid color-mix(in srgb, ${fulfilled ? "var(--success)" : "var(--fat)"} 33%, transparent)`,
                           }}>
                             {fulfilled ? "Cumplido" : "Incompleto"}
                           </span>
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-                          <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: "var(--text-dim)" }}>{round(day.totals.kcal)} kcal</div>
+                          <div style={{ fontFamily: "var(--font)", fontSize: 12, color: "var(--text-dim)" }}>{round(day.totals.kcal)} kcal</div>
                           <button
                             onClick={(e) => { e.stopPropagation(); askConfirm(`¿Eliminar el registro del ${formatDateEs(day.date)} del historial?`, () => removeHistoryDay(day.date)); }}
                             style={{ background: "none", border: "none", cursor: "pointer", color: "var(--danger)", padding: 2 }}
@@ -2665,7 +2722,7 @@ export default function NutriDash() {
                       </div>
                       <div style={{ maxHeight: open ? 2000 : 0, opacity: open ? 1 : 0, overflow: "hidden", transition: "max-height .35s ease, opacity .25s ease" }}>
                         <div style={{ padding: "0 12px 12px" }}>
-                          <div style={{ display: "flex", gap: 12, fontSize: 11.5, fontFamily: "'JetBrains Mono', monospace", marginBottom: 10, flexWrap: "wrap" }}>
+                          <div style={{ display: "flex", gap: 12, fontSize: 11.5, fontFamily: "var(--font)", marginBottom: 10, flexWrap: "wrap" }}>
                             <span style={{ color: "var(--protein)" }}>P {round(day.totals.p)}g</span>
                             <span style={{ color: "var(--carbs)" }}>C {round(day.totals.c)}g</span>
                             <span style={{ color: "var(--fat)" }}>G {round(day.totals.f)}g</span>
@@ -2673,7 +2730,7 @@ export default function NutriDash() {
                           </div>
                           {day.meals.filter((m) => m.items.length > 0).map((m) => (
                             <div key={m.id} style={{ marginBottom: 8 }}>
-                              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text)", marginBottom: 3 }}>
+                              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", marginBottom: 3 }}>
                                 {m.completed && "✓ "}{m.name}
                               </div>
                               {m.items.map((it) => (
@@ -2707,7 +2764,7 @@ export default function NutriDash() {
             const result = calcEquivalence(originFood, Number(eqOriginGrams), destFood, eqCategory);
             return (
               <Panel>
-                <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 10, color: "var(--text-dim)" }}>
                   Calculadora de equivalencias
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 12, lineHeight: 1.5 }}>
@@ -2739,9 +2796,9 @@ export default function NutriDash() {
                     </Field>
 
                     {result && (
-                      <div style={{ marginTop: 6, padding: 14, borderRadius: 10, background: "var(--panel2)", border: `1px solid ${MACRO_CATEGORIES.find((c) => c.value === eqCategory).color}44` }}>
-                        <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Necesitas</div>
-                        <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 24, fontWeight: 700, color: MACRO_CATEGORIES.find((c) => c.value === eqCategory).color, marginBottom: 12 }}>
+                      <div style={{ marginTop: 6, padding: 14, borderRadius: 18, background: "var(--panel2)", border: `1px solid color-mix(in srgb, ${MACRO_CATEGORIES.find((c) => c.value === eqCategory).color} 27%, transparent)` }}>
+                        <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 4 }}>Necesitas</div>
+                        <div style={{ fontFamily: "var(--font)", fontSize: 24, fontWeight: 600, color: MACRO_CATEGORIES.find((c) => c.value === eqCategory).color, marginBottom: 12 }}>
                           {round(result.destGrams)} g de {destFood.name}
                         </div>
                         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
@@ -2755,7 +2812,7 @@ export default function NutriDash() {
                               <th style={{ fontWeight: 500, paddingBottom: 6, color: "var(--accent2)" }}>F</th>
                             </tr>
                           </thead>
-                          <tbody style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                          <tbody style={{ fontFamily: "var(--font)" }}>
                             <tr style={{ borderTop: "1px solid var(--border)" }}>
                               <td style={{ padding: "6px 0", color: "var(--text-dim)" }}>{originFood.name} ({round(eqOriginGrams)}g)</td>
                               <td style={{ textAlign: "right" }}>{round(result.origin.kcal)}</td>
@@ -2792,7 +2849,7 @@ export default function NutriDash() {
             const results = baseFood ? findSimilarFoods(baseFood, foods, simCalorieFilter) : [];
             return (
               <Panel>
-                <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 10, color: "var(--text-dim)" }}>
                   Buscador de equivalentes
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 12, lineHeight: 1.5 }}>
@@ -2811,7 +2868,7 @@ export default function NutriDash() {
                 </div>
 
                 {baseAtGrams && (
-                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5, marginBottom: 12, padding: "8px 10px", borderRadius: 8, background: "var(--panel2)", border: `1px solid ${baseCategoryMeta.color}44` }}>
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "var(--font)", fontSize: 11.5, marginBottom: 12, padding: "8px 10px", borderRadius: 18, background: "var(--panel2)", border: `1px solid color-mix(in srgb, ${baseCategoryMeta.color} 27%, transparent)` }}>
                     <span style={{ color: "var(--text-dim)" }}>{round(baseGrams)}g de {baseFood.name}:</span>
                     <span style={{ color: "var(--text)" }}>{round(baseAtGrams.kcal)} kcal</span>
                     <span style={{ color: "var(--protein)" }}>P {round(baseAtGrams.p)}g</span>
@@ -2835,23 +2892,23 @@ export default function NutriDash() {
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <div style={{ fontSize: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>Top 5 más parecidos</div>
+                    <div style={{ fontSize: 10, color: "var(--text-dim)" }}>Top 5 más parecidos</div>
                     {results.map(({ food, similarity }) => {
                       const eq = baseAtGrams ? calcEquivalence(baseFood, baseGrams, food, baseCategory) : null;
                       return (
-                        <div key={food.id} style={{ padding: "9px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--panel2)" }}>
+                        <div key={food.id} style={{ padding: "9px 12px", borderRadius: 18, border: "1px solid var(--border)", background: "var(--panel2)" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8 }}>
                             <div style={{ fontSize: 13, fontWeight: 600, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{food.name}</div>
-                            <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 20, flexShrink: 0, color: "var(--accent2)", background: "var(--accent2)1A", border: "1px solid var(--accent2)55" }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 600, padding: "2px 8px", borderRadius: 28, flexShrink: 0, color: "var(--accent2)", background: "color-mix(in srgb, var(--accent2) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--accent2) 33%, transparent)" }}>
                               {similarity}% parecido
                             </span>
                           </div>
                           {eq ? (
                             <>
-                              <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 15, fontWeight: 700, color: baseCategoryMeta.color, marginBottom: 4 }}>
+                              <div style={{ fontFamily: "var(--font)", fontSize: 15, fontWeight: 600, color: baseCategoryMeta.color, marginBottom: 4 }}>
                                 {round(eq.destGrams)} g
                               </div>
-                              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: "var(--text-dim)" }}>
+                              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "var(--font)", fontSize: 11, color: "var(--text-dim)" }}>
                                 <span style={{ color: "var(--text)" }}>{round(eq.dest.kcal)} kcal</span>
                                 <span style={{ color: "var(--protein)" }}>P {round(eq.dest.p)}g</span>
                                 <span style={{ color: "var(--carbs)" }}>C {round(eq.dest.c)}g</span>
@@ -2886,7 +2943,7 @@ export default function NutriDash() {
 
             return (
               <Panel>
-                <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, display: "flex", alignItems: "center", gap: 7 }}>
+                <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", display: "flex", alignItems: "center", gap: 7 }}>
                   <Sparkles size={15} color="var(--success)" /> Optimizador de comidas
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 12, lineHeight: 1.5 }}>
@@ -2903,8 +2960,8 @@ export default function NutriDash() {
                   <div style={{ fontSize: 12, color: "var(--text-dim)" }}>Esta comida todavía no tiene alimentos — no hay macros que igualar.</div>
                 ) : (
                   <>
-                    <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Meta a igualar (lo que tiene ahora)</div>
-                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5, marginBottom: 14, padding: "8px 10px", borderRadius: 8, background: "var(--panel2)", border: "1px solid var(--border)" }}>
+                    <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>Meta a igualar (lo que tiene ahora)</div>
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "var(--font)", fontSize: 11.5, marginBottom: 14, padding: "8px 10px", borderRadius: 18, background: "var(--panel2)", border: "1px solid var(--border)" }}>
                       <span style={{ color: "var(--text)" }}>{round(targetTotals.kcal)} kcal</span>
                       <span style={{ color: "var(--protein)" }}>P {round(targetTotals.p)}g</span>
                       <span style={{ color: "var(--carbs)" }}>C {round(targetTotals.c)}g</span>
@@ -2912,8 +2969,8 @@ export default function NutriDash() {
                       <span style={{ color: "var(--accent2)" }}>F {round(targetTotals.fiber)}g</span>
                     </div>
 
-                    <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Elige los alimentos de reemplazo</div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#0D0B14", border: "1px solid var(--border)", borderRadius: 9, padding: "8px 12px", marginBottom: 10 }}>
+                    <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>Elige los alimentos de reemplazo</div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--field)", border: "1px solid var(--border)", borderRadius: 18, padding: "8px 12px", marginBottom: 10 }}>
                       <Search size={15} color="var(--text-dim)" />
                       <input value={mealReplaceSearch} onChange={(e) => setMealReplaceSearch(e.target.value)} placeholder="Buscar alimento..." style={{ border: "none", background: "transparent", outline: "none", color: "var(--text)", fontSize: 13.5, width: "100%" }} />
                     </div>
@@ -2924,7 +2981,7 @@ export default function NutriDash() {
                           <button
                             key={f.id}
                             onClick={() => toggleMealReplaceFood(f.id)}
-                            style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "7px 10px", borderRadius: 8, border: `1px solid ${checked ? "var(--accent2)" : "var(--border)"}`, background: checked ? "var(--accent2)1A" : "var(--panel2)", cursor: "pointer", color: "var(--text)" }}
+                            style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "7px 10px", borderRadius: 18, border: `1px solid ${checked ? "var(--accent2)" : "var(--border)"}`, background: checked ? "color-mix(in srgb, var(--accent2) 10%, transparent)" : "var(--panel2)", cursor: "pointer", color: "var(--text)" }}
                           >
                             {checked ? <CheckCircle2 size={15} color="var(--accent2)" /> : <Circle size={15} color="var(--text-dim)" />}
                             <span style={{ fontSize: 12.5, textAlign: "left", flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</span>
@@ -2935,10 +2992,10 @@ export default function NutriDash() {
 
                     {selectedFoods.length > 0 && (
                       <>
-                        <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Gramos sugeridos (edítalos si quieres)</div>
+                        <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>Gramos sugeridos (edítalos si quieres)</div>
                         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
                           {selectedFoods.map((f) => (
-                            <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--panel2)" }}>
+                            <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 18, border: "1px solid var(--border)", background: "var(--panel2)" }}>
                               <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</div>
                               <input
                                 type="number"
@@ -2952,8 +3009,8 @@ export default function NutriDash() {
                           ))}
                         </div>
 
-                        <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Cómo queda vs. la meta</div>
-                        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5, marginBottom: 16, padding: "8px 10px", borderRadius: 8, background: "var(--panel2)", border: "1px solid var(--border)" }}>
+                        <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>Cómo queda vs. la meta</div>
+                        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "var(--font)", fontSize: 11.5, marginBottom: 16, padding: "8px 10px", borderRadius: 18, background: "var(--panel2)", border: "1px solid var(--border)" }}>
                           <span style={{ color: "var(--text)" }}>{round(newTotals.kcal)} <span style={{ color: "var(--text-dim)" }}>/ {round(targetTotals.kcal)} kcal</span></span>
                           <span style={{ color: "var(--protein)" }}>P {round(newTotals.p)}<span style={{ color: "var(--text-dim)" }}>/{round(targetTotals.p)}g</span></span>
                           <span style={{ color: "var(--carbs)" }}>C {round(newTotals.c)}<span style={{ color: "var(--text-dim)" }}>/{round(targetTotals.c)}g</span></span>
@@ -2980,7 +3037,7 @@ export default function NutriDash() {
           {/* -------- Lista de bloques -------- */}
           {!activeBlockId && (
             <Panel>
-              <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, display: "flex", alignItems: "center", gap: 7 }}>
+              <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", display: "flex", alignItems: "center", gap: 7 }}>
                 <Layers size={15} color="var(--accent)" /> Tus bloques
               </div>
               {blocks.length === 0 && (
@@ -2991,9 +3048,9 @@ export default function NutriDash() {
               {blocks.length > 0 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
                   {blocks.map((b) => (
-                    <div key={b.id} style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--panel2)", color: "var(--text)" }}>
+                    <div key={b.id} style={{ padding: "12px 14px", borderRadius: 18, border: "1px solid var(--border)", background: "var(--panel2)", color: "var(--text)" }}>
                       <div onClick={() => setActiveBlockId(b.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
-                        <div style={{ fontWeight: 700, fontSize: 14 }}>{b.name}</div>
+                        <div style={{ fontWeight: 600, fontSize: 14 }}>{b.name}</div>
                         <ChevronRight size={16} color="var(--text-dim)" />
                       </div>
                       <div onClick={() => setActiveBlockId(b.id)} style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 4, cursor: "pointer" }}>
@@ -3004,7 +3061,7 @@ export default function NutriDash() {
                         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
                           <span style={{ fontSize: 11.5, color: "var(--danger)", flex: 1 }}>¿Eliminar este bloque y toda su rutina?</span>
                           <button onClick={() => setConfirmDeleteBlockId(null)} style={{ ...iconBtnStyle, width: "auto", padding: "5px 10px", fontSize: 11 }}>Cancelar</button>
-                          <button onClick={() => removeBlock(b.id)} style={{ ...iconBtnStyle, width: "auto", padding: "5px 10px", fontSize: 11, background: "var(--danger)", color: "#07060B" }}>Eliminar</button>
+                          <button onClick={() => removeBlock(b.id)} style={{ ...iconBtnStyle, width: "auto", padding: "5px 10px", fontSize: 11, background: "var(--danger)", color: "#0E1116" }}>Eliminar</button>
                         </div>
                       ) : (
                         <div style={{ display: "flex", gap: 8, marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", flexWrap: "wrap" }}>
@@ -3025,7 +3082,7 @@ export default function NutriDash() {
               )}
               <div style={{ display: "flex", gap: 8 }}>
                 <button onClick={() => setShowNewBlockModal(true)} style={{ ...dashedButtonStyle, flex: 1 }}><Plus size={16} /> Nuevo bloque</button>
-                <button onClick={() => { setShowImportBlockModal(true); setImportBlockCode(""); setImportBlockName(""); }} style={{ ...dashedButtonStyle, flex: 1, borderColor: "var(--accent2)55", color: "var(--accent2)" }}><Download size={16} /> Importar código</button>
+                <button onClick={() => { setShowImportBlockModal(true); setImportBlockCode(""); setImportBlockName(""); }} style={{ ...dashedButtonStyle, flex: 1, borderColor: "color-mix(in srgb, var(--accent2) 33%, transparent)", color: "var(--accent2)" }}><Download size={16} /> Importar código</button>
               </div>
             </Panel>
           )}
@@ -3041,7 +3098,7 @@ export default function NutriDash() {
                   <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
                     <button onClick={() => { setActiveBlockId(null); setExpandedWeekId(null); }} style={backBtnStyle}><ArrowLeft size={16} color="var(--text-dim)" /></button>
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 17 }}>{block.name}</div>
+                      <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 17 }}>{block.name}</div>
                       <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
                         {formatDateEs(block.startDate)} – {block.endDate ? formatDateEs(block.endDate) : "sin fecha de fin"}
                       </div>
@@ -3064,7 +3121,7 @@ export default function NutriDash() {
                     <Panel key={week.id}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }} onClick={() => setExpandedWeekId(expanded ? null : week.id)}>
                         <div>
-                          <div style={{ fontWeight: 700, fontFamily: "'Rajdhani', sans-serif", fontSize: 15 }}>{week.label}</div>
+                          <div style={{ fontWeight: 600, fontFamily: "var(--font)", fontSize: 15 }}>{week.label}</div>
                           {clonedFrom && <div style={{ fontSize: 10.5, color: "var(--accent2)", marginTop: 2 }}>Clonada de {clonedFrom.label}</div>}
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -3088,19 +3145,19 @@ export default function NutriDash() {
                                   onClick={() => setSelectedDayId(day.id)}
                                   style={{
                                     display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer",
-                                    padding: "12px 14px", borderRadius: 12, background: "var(--panel2)", border: "1px solid var(--border)",
+                                    padding: "12px 14px", borderRadius: 20, background: "var(--panel2)", border: "1px solid var(--border)",
                                     boxShadow: "0 3px 10px rgba(0,0,0,0.28)",
                                   }}
                                 >
                                   <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                                    <div style={{ background: "var(--accent)22", border: "1px solid var(--accent)55", color: "var(--accent)", borderRadius: 7, padding: "4px 8px", fontSize: 10.5, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, flexShrink: 0 }}>
+                                    <div style={{ background: "color-mix(in srgb, var(--accent) 13%, transparent)", border: "1px solid color-mix(in srgb, var(--accent) 33%, transparent)", color: "var(--accent)", borderRadius: 18, padding: "4px 8px", fontSize: 10.5, fontFamily: "var(--font)", fontWeight: 600, flexShrink: 0 }}>
                                       {formatDateEs(day.date)}
                                     </div>
                                     <div style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{day.name || "Día"}</div>
                                   </div>
                                   <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--text-dim)", flexShrink: 0 }}>
                                     {day.isRestDay ? (
-                                      <span style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--accent2)", fontWeight: 700 }}><Moon size={13} /> Descanso</span>
+                                      <span style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--accent2)", fontWeight: 600 }}><Moon size={13} /> Descanso</span>
                                     ) : day.completed ? (
                                       <CheckCircle2 size={15} color="var(--success)" />
                                     ) : (
@@ -3136,7 +3193,7 @@ export default function NutriDash() {
                     .sort((a, b) => b.total - a.total);
                   return (
                     <Panel>
-                      <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 10, color: "var(--text-dim)" }}>
                         <Activity size={15} color="var(--accent)" /> Mapa muscular
                       </div>
                       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
@@ -3156,7 +3213,7 @@ export default function NutriDash() {
                             Series efectivas (primario=1, secundario=0.5) · más color y brillo = más volumen (≥{VOLUME_CAP} = intensidad máxima)
                           </div>
 
-                          <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 13, marginBottom: 8, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+                          <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 13, marginBottom: 8, color: "var(--text-dim)" }}>
                             Volumen semanal detallado
                           </div>
                           {breakdownRows.length === 0 ? (
@@ -3171,12 +3228,12 @@ export default function NutriDash() {
                                   <th style={{ fontWeight: 500, paddingBottom: 6, color: "var(--text)" }}>Total</th>
                                 </tr>
                               </thead>
-                              <tbody style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+                              <tbody style={{ fontFamily: "var(--font)" }}>
                                 {breakdownRows.flatMap((row) => {
                                   const isOpen = expandedVolumeGroup === row.group;
                                   const rows = [
                                     <tr key={row.group} onClick={() => setExpandedVolumeGroup(isOpen ? null : row.group)} style={{ borderTop: "1px solid var(--border)", cursor: "pointer" }}>
-                                      <td style={{ padding: "6px 0", fontFamily: "'Inter', sans-serif", color: "var(--text)" }}>
+                                      <td style={{ padding: "6px 0", fontFamily: "var(--font)", color: "var(--text)" }}>
                                         <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                                           {isOpen ? <ChevronUp size={11} color="var(--text-dim)" /> : <ChevronDown size={11} color="var(--text-dim)" />}
                                           {row.group}
@@ -3184,7 +3241,7 @@ export default function NutriDash() {
                                       </td>
                                       <td style={{ textAlign: "right", color: "var(--accent)" }}>{round(row.direct, 1)}</td>
                                       <td style={{ textAlign: "right", color: "var(--accent2)" }}>{round(row.indirect, 1)}</td>
-                                      <td style={{ textAlign: "right", fontWeight: 700, color: "var(--text)" }}>{round(row.total, 1)}</td>
+                                      <td style={{ textAlign: "right", fontWeight: 600, color: "var(--text)" }}>{round(row.total, 1)}</td>
                                     </tr>,
                                   ];
                                   if (isOpen) {
@@ -3192,11 +3249,11 @@ export default function NutriDash() {
                                       <tr key={`${row.group}-detail`}>
                                         <td colSpan={4} style={{ padding: "2px 0 10px 16px" }}>
                                           {row.exercises.map((c, i) => (
-                                            <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, padding: "3px 0", fontFamily: "'Inter', sans-serif", color: "var(--text-dim)" }}>
+                                            <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, padding: "3px 0", fontFamily: "var(--font)", color: "var(--text-dim)" }}>
                                               <span style={{ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                                                 {c.name} <span style={{ color: c.role === "primary" ? "var(--accent)" : "var(--accent2)", fontSize: 9.5 }}>({c.role === "primary" ? "primario" : "secundario"})</span>
                                               </span>
-                                              <span style={{ fontFamily: "'JetBrains Mono', monospace", flexShrink: 0 }}>{c.sets} series</span>
+                                              <span style={{ fontFamily: "var(--font)", flexShrink: 0 }}>{c.sets} series</span>
                                             </div>
                                           ))}
                                         </td>
@@ -3230,7 +3287,7 @@ export default function NutriDash() {
                     <input
                       value={day.name || ""}
                       onChange={(e) => renameDay(day.id, e.target.value)}
-                      style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none", color: "var(--text)", fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 17 }}
+                      style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none", color: "var(--text)", fontFamily: "var(--font)", fontWeight: 600, fontSize: 17 }}
                     />
                     <input
                       type="date"
@@ -3248,16 +3305,16 @@ export default function NutriDash() {
                     <button onClick={() => askConfirm(`¿Eliminar el día "${day.name || "Día"}" y sus ejercicios?`, () => removeDay(day.id))} style={{ ...iconBtnStyle, flexShrink: 0, color: "var(--danger)" }}><Trash2 size={14} /></button>
                   </div>
                   {day.isRestDay ? (
-                    <div style={{ marginTop: 12, width: "100%", padding: "10px", borderRadius: 9, background: "var(--panel2)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center", gap: 7, fontWeight: 700, fontSize: 13, color: "var(--text-dim)" }}>
+                    <div style={{ marginTop: 12, width: "100%", padding: "10px", borderRadius: 18, background: "var(--panel2)", border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center", gap: 7, fontWeight: 600, fontSize: 13, color: "var(--text-dim)" }}>
                       <Moon size={16} color="var(--accent2)" /> Día de descanso <CheckCircle2 size={14} color="var(--success)" /> cuenta automático para tu misión de entrenamiento
                     </div>
                   ) : (
                     <button
                       onClick={() => toggleDayCompleted(day.id)}
                       style={{
-                        marginTop: 12, width: "100%", padding: "10px", borderRadius: 9, border: "none", cursor: "pointer",
-                        display: "flex", alignItems: "center", justifyContent: "center", gap: 7, fontWeight: 700, fontSize: 13,
-                        background: day.completed ? "var(--success)" : "var(--panel2)", color: day.completed ? "#07060B" : "var(--text-dim)",
+                        marginTop: 12, width: "100%", padding: "10px", borderRadius: 18, border: "none", cursor: "pointer",
+                        display: "flex", alignItems: "center", justifyContent: "center", gap: 7, fontWeight: 600, fontSize: 13,
+                        background: day.completed ? "var(--success)" : "var(--panel2)", color: day.completed ? "#0E1116" : "var(--text-dim)",
                       }}
                     >
                       {day.completed ? <CheckCircle2 size={16} /> : <Circle size={16} />}
@@ -3278,7 +3335,7 @@ export default function NutriDash() {
                           <input
                             value={ex.variantName}
                             onChange={(e) => updateExerciseVariant(ex.id, e.target.value)}
-                            style={{ width: "100%", background: "transparent", border: "none", outline: "none", color: "var(--text)", fontWeight: 700, fontSize: 14.5, padding: 0 }}
+                            style={{ width: "100%", background: "transparent", border: "none", outline: "none", color: "var(--text)", fontWeight: 600, fontSize: 14.5, padding: 0 }}
                           />
                           {catalogEx && <div style={{ fontSize: 11, color: "var(--text-dim)" }}>{catalogEx.name} · {targetsLabel(catalogEx)}</div>}
                         </div>
@@ -3290,7 +3347,7 @@ export default function NutriDash() {
                       </div>
 
                       {record && (
-                        <div style={{ fontSize: 11, color: "var(--text-dim)", background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 8, padding: "7px 10px", marginBottom: 10, lineHeight: 1.6 }}>
+                        <div style={{ fontSize: 11, color: "var(--text-dim)", background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 18, padding: "7px 10px", marginBottom: 10, lineHeight: 1.6 }}>
                           <span style={{ color: "var(--accent2)", fontWeight: 600 }}>Semana pasada: </span>
                           {record.map((s) => `${s.weight}${s.unit}×${s.reps} (RIR ${s.rir})`).join(" · ")}
                         </div>
@@ -3317,15 +3374,15 @@ export default function NutriDash() {
 
                       <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                         <input type="number" placeholder="Peso" value={draft.weight} onChange={(e) => updateSetDraft(ex.id, "weight", e.target.value)} style={{ ...inputStyle, flex: 1, padding: "7px 8px", fontSize: 12.5 }} />
-                        <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 7, overflow: "hidden", flexShrink: 0 }}>
+                        <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 18, overflow: "hidden", flexShrink: 0 }}>
                           {["kg", "lb"].map((u) => (
-                            <button key={u} onClick={() => updateSetDraft(ex.id, "unit", u)} style={{ padding: "7px 8px", fontSize: 11, border: "none", cursor: "pointer", background: draft.unit === u ? "var(--accent)" : "var(--panel2)", color: draft.unit === u ? "#07060B" : "var(--text-dim)" }}>{u}</button>
+                            <button key={u} onClick={() => updateSetDraft(ex.id, "unit", u)} style={{ padding: "7px 8px", fontSize: 11, border: "none", cursor: "pointer", background: draft.unit === u ? "var(--accent)" : "var(--panel2)", color: draft.unit === u ? "#0E1116" : "var(--text-dim)" }}>{u}</button>
                           ))}
                         </div>
                         <input type="number" placeholder="Reps" value={draft.reps} onChange={(e) => updateSetDraft(ex.id, "reps", e.target.value)} style={{ ...inputStyle, width: 56, padding: "7px 8px", fontSize: 12.5, flexShrink: 0 }} />
                         <input type="number" placeholder="RIR" value={draft.rir} onChange={(e) => updateSetDraft(ex.id, "rir", e.target.value)} style={{ ...inputStyle, width: 52, padding: "7px 8px", fontSize: 12.5, flexShrink: 0 }} />
-                        <button onClick={() => confirmAddSet(ex.id)} style={{ background: "var(--accent)", border: "none", borderRadius: 7, width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
-                          <Plus size={16} color="#07060B" />
+                        <button onClick={() => confirmAddSet(ex.id)} style={{ background: "var(--accent)", border: "none", borderRadius: 18, width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
+                          <Plus size={16} color="#0E1116" />
                         </button>
                       </div>
                     </Panel>
@@ -3345,7 +3402,7 @@ export default function NutriDash() {
         {appView === "perfil" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <Panel>
-            <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 12, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>Datos personales</div>
+            <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 12, color: "var(--text-dim)" }}>Datos personales</div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <Field label="Sexo">
                 <ToggleGroup options={[{ value: "M", label: "Hombre" }, { value: "F", label: "Mujer" }]} value={profile.sex} onChange={(v) => setProfile((p) => ({ ...p, sex: v }))} />
@@ -3356,7 +3413,7 @@ export default function NutriDash() {
               <Field label="Comidas al día">
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <button onClick={() => setMealCount((c) => Math.max(1, c - 1))} style={iconBtnStyle}><Minus size={13} /></button>
-                  <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, fontWeight: 700, minWidth: 16, textAlign: "center" }}>{mealCount}</div>
+                  <div style={{ fontFamily: "var(--font)", fontSize: 16, fontWeight: 600, minWidth: 16, textAlign: "center" }}>{mealCount}</div>
                   <button onClick={() => setMealCount((c) => Math.min(8, c + 1))} style={iconBtnStyle}><Plus size={13} /></button>
                 </div>
               </Field>
@@ -3364,7 +3421,7 @@ export default function NutriDash() {
           </Panel>
 
           <Panel>
-            <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 4, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>Movimiento diario real</div>
+            <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 4, color: "var(--text-dim)" }}>Movimiento diario real</div>
             <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 12, lineHeight: 1.5 }}>Elige qué tan detallado quieres calcular tu gasto por actividad.</div>
 
             <ToggleGroup
@@ -3383,14 +3440,14 @@ export default function NutriDash() {
                         key={l.value}
                         onClick={() => setGeneralActivityLevel(l.value)}
                         style={{
-                          textAlign: "left", padding: "10px 12px", borderRadius: 10, cursor: "pointer",
+                          textAlign: "left", padding: "10px 12px", borderRadius: 18, cursor: "pointer",
                           border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
-                          background: active ? "var(--accent)14" : "var(--panel2)",
+                          background: active ? "color-mix(in srgb, var(--accent) 8%, transparent)" : "var(--panel2)",
                         }}
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
-                          <span style={{ fontSize: 13, fontWeight: 700, color: active ? "var(--accent)" : "var(--text)" }}>{l.label}</span>
-                          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: "var(--text-dim)" }}>×{l.mult}</span>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: active ? "var(--accent)" : "var(--text)" }}>{l.label}</span>
+                          <span style={{ fontFamily: "var(--font)", fontSize: 11, color: "var(--text-dim)" }}>×{l.mult}</span>
                         </div>
                         <div style={{ fontSize: 11, color: "var(--text-dim)", lineHeight: 1.4 }}>{l.example}</div>
                       </button>
@@ -3414,23 +3471,23 @@ export default function NutriDash() {
             <div style={{ marginTop: 8, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
               {activityMode === "general" ? (
                 <>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>Metabolismo basal (BMR)</span><span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{round(bmr)} kcal</span></div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>× Factor de actividad</span><span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>×{generalMultiplier}</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>Metabolismo basal (BMR)</span><span style={{ fontFamily: "var(--font)", color: "var(--text)" }}>{round(bmr)} kcal</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>× Factor de actividad</span><span style={{ fontFamily: "var(--font)", color: "var(--text)" }}>×{generalMultiplier}</span></div>
                 </>
               ) : (
                 <>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>Metabolismo basal (BMR)</span><span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{round(bmr)} kcal</span></div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>+ Digestión de alimentos (TEF)</span><span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{round(tef)} kcal</span></div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>+ Pasos diarios</span><span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{round(stepsCal)} kcal</span></div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>+ Entrenamiento</span><span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{round(trainingCal)} kcal</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>Metabolismo basal (BMR)</span><span style={{ fontFamily: "var(--font)", color: "var(--text)" }}>{round(bmr)} kcal</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>+ Digestión de alimentos (TEF)</span><span style={{ fontFamily: "var(--font)", color: "var(--text)" }}>{round(tef)} kcal</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>+ Pasos diarios</span><span style={{ fontFamily: "var(--font)", color: "var(--text)" }}>{round(stepsCal)} kcal</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0", color: "var(--text-dim)" }}><span>+ Entrenamiento</span><span style={{ fontFamily: "var(--font)", color: "var(--text)" }}>{round(trainingCal)} kcal</span></div>
                 </>
               )}
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, padding: "8px 0 0", marginTop: 4, borderTop: "1px solid var(--border)", fontWeight: 700 }}><span>= Gasto total (TDEE)</span><span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--accent)" }}>{round(tdee)} kcal</span></div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, padding: "8px 0 0", marginTop: 4, borderTop: "1px solid var(--border)", fontWeight: 600 }}><span>= Gasto total (TDEE)</span><span style={{ fontFamily: "var(--font)", color: "var(--accent)" }}>{round(tdee)} kcal</span></div>
             </div>
           </Panel>
 
           <Panel>
-            <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 12, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>Objetivo</div>
+            <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 12, color: "var(--text-dim)" }}>Objetivo</div>
             <ToggleGroup
               options={GOAL_OPTIONS.map((o) => (o.value === "deficit" ? { ...o, sub: `-${deficitAmount} kcal` } : o.value === "volumen" ? { ...o, sub: `+${surplusAmount} kcal` } : o))}
               value={goal}
@@ -3461,9 +3518,9 @@ export default function NutriDash() {
               </Field>
             </div>
 
-            <div style={{ marginTop: 6, padding: 14, borderRadius: 10, background: "var(--panel2)", border: `1px solid ${GOAL_META[goal].color}44` }}>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Meta calórica diaria</div>
-              <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 26, fontWeight: 700, color: GOAL_META[goal].color }}>{round(targetCalories)} kcal</div>
+            <div style={{ marginTop: 6, padding: 14, borderRadius: 18, background: "var(--panel2)", border: `1px solid color-mix(in srgb, ${GOAL_META[goal].color} 27%, transparent)` }}>
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 4 }}>Meta calórica diaria</div>
+              <div style={{ fontFamily: "var(--font)", fontSize: 26, fontWeight: 600, color: GOAL_META[goal].color }}>{round(targetCalories)} kcal</div>
               <div style={{ display: "flex", gap: 14, marginTop: 10, fontSize: 12.5 }}>
                 <span style={{ color: "var(--protein)" }}>P {round(targetProtein)}g</span>
                 <span style={{ color: "var(--carbs)" }}>C {round(targetCarbs)}g</span>
@@ -3477,8 +3534,8 @@ export default function NutriDash() {
         {/* -------------------- PANTALLA: PROGRESO CORPORAL -------------------- */}
         {appView === "progreso" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <Panel style={{ border: "1px solid var(--accent2)44" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 14, marginBottom: 8, color: "var(--accent2)" }}>
+          <Panel style={{ border: "1px solid color-mix(in srgb, var(--accent2) 27%, transparent)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font)", fontWeight: 600, fontSize: 14, marginBottom: 8, color: "var(--accent2)" }}>
               <Lightbulb size={15} /> ¿Cada cuánto medirme?
             </div>
             <div style={{ fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.7 }}>
@@ -3489,18 +3546,18 @@ export default function NutriDash() {
           </Panel>
 
           <Panel>
-            <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, display: "flex", alignItems: "center", gap: 7 }}>
+            <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", display: "flex", alignItems: "center", gap: 7 }}>
               <Scale size={15} color="var(--accent)" /> Peso corporal
             </div>
             <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 12 }}>
               <input type="number" placeholder="Ej. 78.4" value={weightDraft.weight} onChange={(e) => setWeightDraft((d) => ({ ...d, weight: e.target.value }))} style={{ ...inputStyle, flex: 1 }} />
-              <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 7, overflow: "hidden", flexShrink: 0 }}>
+              <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 18, overflow: "hidden", flexShrink: 0 }}>
                 {["kg", "lb"].map((u) => (
-                  <button key={u} onClick={() => setWeightDraft((d) => ({ ...d, unit: u }))} style={{ padding: "9px 10px", fontSize: 12, border: "none", cursor: "pointer", background: weightDraft.unit === u ? "var(--accent)" : "var(--panel2)", color: weightDraft.unit === u ? "#07060B" : "var(--text-dim)" }}>{u}</button>
+                  <button key={u} onClick={() => setWeightDraft((d) => ({ ...d, unit: u }))} style={{ padding: "9px 10px", fontSize: 12, border: "none", cursor: "pointer", background: weightDraft.unit === u ? "var(--accent)" : "var(--panel2)", color: weightDraft.unit === u ? "#0E1116" : "var(--text-dim)" }}>{u}</button>
                 ))}
               </div>
-              <button onClick={logTodayWeight} style={{ background: "var(--accent)", border: "none", borderRadius: 8, width: 38, height: 38, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
-                <Plus size={18} color="#07060B" />
+              <button onClick={logTodayWeight} style={{ background: "var(--accent)", border: "none", borderRadius: 18, width: 38, height: 38, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
+                <Plus size={18} color="#0E1116" />
               </button>
             </div>
             <WeightChart logs={weightLogs} />
@@ -3509,7 +3566,7 @@ export default function NutriDash() {
                 {[...weightLogs].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6).map((w) => (
                   <div key={w.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--border)", fontSize: 12.5 }}>
                     <span style={{ color: "var(--text-dim)" }}>{formatDateEs(w.date)}</span>
-                    <span style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{w.weight} {w.unit}</span>
+                    <span style={{ fontFamily: "var(--font)", color: "var(--text)" }}>{w.weight} {w.unit}</span>
                   </div>
                 ))}
               </div>
@@ -3521,19 +3578,19 @@ export default function NutriDash() {
             const nextMeasurementDate = calcNextMeasurementDate(lastMeasurementDate, measurementFreq);
             const isDue = nextMeasurementDate ? todayISO() >= nextMeasurementDate : false;
             return (
-              <Panel style={{ border: `1px solid ${isDue ? "var(--fat)" : "var(--accent2)"}55` }}>
-                <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, marginBottom: 10, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1 }}>
+              <Panel style={{ border: `1px solid color-mix(in srgb, ${isDue ? "var(--fat)" : "var(--accent2)"} 33%, transparent)` }}>
+                <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, marginBottom: 10, color: "var(--text-dim)" }}>
                   Frecuencia de control
                 </div>
                 <ToggleGroup options={FREQ_OPTIONS} value={measurementFreq} onChange={setMeasurementFreq} />
-                <div style={{ marginTop: 12, padding: 12, borderRadius: 10, background: "var(--panel2)", display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ marginTop: 12, padding: 12, borderRadius: 18, background: "var(--panel2)", display: "flex", alignItems: "center", gap: 10 }}>
                   {isDue ? <AlertTriangle size={18} color="var(--fat)" style={{ flexShrink: 0 }} /> : <CalendarClock size={18} color="var(--accent2)" style={{ flexShrink: 0 }} />}
                   <div>
                     {!nextMeasurementDate ? (
                       <div style={{ fontSize: 12.5, color: "var(--text-dim)" }}>Registra tu primera medición para calcular tu próxima fecha recomendada.</div>
                     ) : (
                       <>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: isDue ? "var(--fat)" : "var(--text)" }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: isDue ? "var(--fat)" : "var(--text)" }}>
                           Próxima medición recomendada: {formatDateEs(nextMeasurementDate)}
                         </div>
                         <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginTop: 2 }}>
@@ -3549,12 +3606,12 @@ export default function NutriDash() {
 
           <Panel>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <div style={{ fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: 15, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, display: "flex", alignItems: "center", gap: 7 }}>
+              <div style={{ fontFamily: "var(--font)", fontWeight: 600, fontSize: 15, color: "var(--text-dim)", display: "flex", alignItems: "center", gap: 7 }}>
                 <Ruler size={15} color="var(--accent)" /> Medidas corporales
               </div>
-              <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 7, overflow: "hidden" }}>
+              <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 18, overflow: "hidden" }}>
                 {["cm", "in"].map((u) => (
-                  <button key={u} onClick={() => setMeasurementUnit(u)} style={{ padding: "6px 9px", fontSize: 11, border: "none", cursor: "pointer", background: measurementUnit === u ? "var(--accent)" : "var(--panel2)", color: measurementUnit === u ? "#07060B" : "var(--text-dim)" }}>{u}</button>
+                  <button key={u} onClick={() => setMeasurementUnit(u)} style={{ padding: "6px 9px", fontSize: 11, border: "none", cursor: "pointer", background: measurementUnit === u ? "var(--accent)" : "var(--panel2)", color: measurementUnit === u ? "#0E1116" : "var(--text-dim)" }}>{u}</button>
                 ))}
               </div>
             </div>
@@ -3584,14 +3641,14 @@ export default function NutriDash() {
 
             {/* -------- Guía visual de puntos de medición -------- */}
             <div style={{ marginTop: 18, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 10 }}>Dónde medir cada zona</div>
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 10 }}>Dónde medir cada zona</div>
               <MeasurementGuideMap activeKey={activeGuidePoint} onSelect={setActiveGuidePoint} />
               {(() => {
                 const gp = GUIDE_POINTS.find((p) => p.key === activeGuidePoint);
                 if (!gp) return null;
                 return (
-                  <div style={{ marginTop: 10, padding: 12, borderRadius: 10, background: "var(--panel2)", border: "1px solid var(--accent)44" }}>
-                    <div style={{ fontWeight: 700, fontSize: 13, color: "var(--accent)", marginBottom: 3 }}>{gp.label}</div>
+                  <div style={{ marginTop: 10, padding: 12, borderRadius: 18, background: "var(--panel2)", border: "1px solid color-mix(in srgb, var(--accent) 27%, transparent)" }}>
+                    <div style={{ fontWeight: 600, fontSize: 13, color: "var(--accent)", marginBottom: 3 }}>{gp.label}</div>
                     <div style={{ fontSize: 12, color: "var(--text-dim)", lineHeight: 1.5 }}>{gp.instruction}</div>
                   </div>
                 );
@@ -3616,7 +3673,7 @@ export default function NutriDash() {
                     <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", padding: "8px 0", borderBottom: "1px solid var(--border)", gap: 8 }}>
                       <div>
                         <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 4 }}>{formatDateEs(m.date)}</div>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 11, fontFamily: "var(--font)" }}>
                           {Object.entries(m.values).map(([k, v]) => (
                             <span key={k}>{MEASUREMENT_FIELDS.find((f) => f.key === k)?.label}: {v}{m.unit}</span>
                           ))}
@@ -3638,13 +3695,13 @@ export default function NutriDash() {
         <ModalShell title={`Agregar a ${meals.find((m) => m.id === pickerMeal)?.name ?? ""}`} onClose={() => setPickerMeal(null)} wide>
           {recentFoodIds.length > 0 && (
             <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 10.5, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Usados recientemente</div>
+              <div style={{ fontSize: 10.5, color: "var(--text-dim)", marginBottom: 8 }}>Usados recientemente</div>
               <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
                 {recentFoodIds.map((id) => foods.find((f) => f.id === id)).filter(Boolean).map((f) => (
                   <button
                     key={f.id}
                     onClick={() => { setRecentPortionFood(f); setRecentPortionDraft(String(pickerGrams[f.id] ?? 100)); }}
-                    style={{ flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, width: 66, background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 10, padding: "8px 4px", cursor: "pointer" }}
+                    style={{ flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, width: 66, background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 18, padding: "8px 4px", cursor: "pointer" }}
                   >
                     <FoodIcon food={f} size={30} />
                     <span style={{ fontSize: 9.5, color: "var(--text)", textAlign: "center", lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", width: "100%" }}>{f.name}</span>
@@ -3655,14 +3712,14 @@ export default function NutriDash() {
           )}
 
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#0D0B14", border: "1px solid var(--border)", borderRadius: 9, padding: "8px 12px", flex: 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--field)", border: "1px solid var(--border)", borderRadius: 18, padding: "8px 12px", flex: 1 }}>
               <Search size={15} color="var(--text-dim)" />
               <input value={pickerSearch} onChange={(e) => setPickerSearch(e.target.value)} placeholder="Buscar alimento..." style={{ border: "none", background: "transparent", outline: "none", color: "var(--text)", fontSize: 13.5, width: "100%" }} />
-              <button onClick={() => { setShowFoodEditor(true); setEditFoodSearch(""); setEditingFood(null); }} title="Editar alimentos" style={{ background: "var(--accent2)1A", border: "1px solid var(--accent2)55", borderRadius: 6, cursor: "pointer", color: "var(--accent2)", padding: 4, display: "flex", flexShrink: 0 }}>
+              <button onClick={() => { setShowFoodEditor(true); setEditFoodSearch(""); setEditingFood(null); }} title="Editar alimentos" style={{ background: "color-mix(in srgb, var(--accent2) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--accent2) 33%, transparent)", borderRadius: 6, cursor: "pointer", color: "var(--accent2)", padding: 4, display: "flex", flexShrink: 0 }}>
                 <Pencil size={14} />
               </button>
             </div>
-            <button onClick={startBarcodeScanner} title="Escanear código de barras" style={{ width: 38, height: 38, borderRadius: 9, border: "1px solid var(--accent2)55", background: "var(--accent2)1A", color: "var(--accent2)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
+            <button onClick={startBarcodeScanner} title="Escanear código de barras" style={{ width: 38, height: 38, borderRadius: 18, border: "1px solid color-mix(in srgb, var(--accent2) 33%, transparent)", background: "color-mix(in srgb, var(--accent2) 10%, transparent)", color: "var(--accent2)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0 }}>
               <ScanLine size={17} />
             </button>
           </div>
@@ -3675,9 +3732,9 @@ export default function NutriDash() {
                   key={opt.label}
                   onClick={() => setPickerCategoryFilter(opt.value)}
                   style={{
-                    flexShrink: 0, display: "flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: 20,
+                    flexShrink: 0, display: "flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: 28,
                     border: `1px solid ${active ? (opt.color || "var(--accent)") : "var(--border)"}`,
-                    background: active ? `${opt.color || "var(--accent)"}22` : "var(--panel2)",
+                    background: active ? `color-mix(in srgb, ${opt.color || "var(--accent)"} 13%, transparent)` : "var(--panel2)",
                     color: active ? (opt.color || "var(--accent)") : "var(--text-dim)",
                     fontSize: 12, fontWeight: 600, cursor: "pointer",
                   }}
@@ -3688,16 +3745,16 @@ export default function NutriDash() {
             })}
           </div>
 
-          <button onClick={() => setShowCustomForm((s) => !s)} style={{ width: "100%", padding: "10px", borderRadius: 9, border: "1px dashed var(--border)", background: "transparent", color: "var(--accent2)", fontWeight: 600, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 12 }}>
+          <button onClick={() => setShowCustomForm((s) => !s)} style={{ width: "100%", padding: "10px", borderRadius: 18, border: "1px dashed var(--border)", background: "transparent", color: "var(--accent2)", fontWeight: 600, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 12 }}>
             {showCustomForm ? <ChevronUp size={15} /> : <ChevronDown size={15} />} Crear alimento personalizado
           </button>
 
           {showCustomForm && (
-            <div style={{ marginBottom: 14, padding: 14, border: "1px solid var(--border)", borderRadius: 10, background: "var(--panel2)" }}>
+            <div style={{ marginBottom: 14, padding: 14, border: "1px solid var(--border)", borderRadius: 18, background: "var(--panel2)" }}>
               <div style={{ display: "flex", gap: 12, marginBottom: 14 }}>
                 <button
                   onClick={() => fileInputRef.current?.click()}
-                  style={{ width: 68, height: 68, borderRadius: 12, border: "1px dashed var(--border)", background: "#0D0B14", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, overflow: "hidden", padding: 0 }}
+                  style={{ width: 68, height: 68, borderRadius: 20, border: "1px dashed var(--border)", background: "var(--field)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, overflow: "hidden", padding: 0 }}
                 >
                   {customForm.image ? (
                     <img src={customForm.image} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
@@ -3728,7 +3785,7 @@ export default function NutriDash() {
                 <Field label="Azúcar (g, opcional)"><input type="number" style={inputStyle} value={customForm.sugar} onChange={(e) => setCustomForm((f) => ({ ...f, sugar: e.target.value }))} /></Field>
               </div>
               {customError && <div style={{ color: "var(--danger)", fontSize: 12, marginBottom: 10 }}>{customError}</div>}
-              <button onClick={addCustomFood} style={{ width: "100%", padding: "11px", borderRadius: 9, border: "none", background: "var(--accent2)", color: "#07060B", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+              <button onClick={addCustomFood} style={{ width: "100%", padding: "11px", borderRadius: 18, border: "none", background: "var(--accent2)", color: "#0E1116", fontWeight: 600, fontSize: 13.5, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
                 <Plus size={16} /> Guardar y mostrar en la lista
               </button>
             </div>
@@ -3739,7 +3796,7 @@ export default function NutriDash() {
               const grams = pickerGrams[f.id] ?? 100;
               const factor = grams / 100;
               return (
-                <div key={f.id} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", background: "var(--panel2)" }}>
+                <div key={f.id} style={{ border: "1px solid var(--border)", borderRadius: 18, padding: "10px 12px", background: "var(--panel2)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                       <FoodIcon food={f} size={30} />
@@ -3750,14 +3807,14 @@ export default function NutriDash() {
                     <input type="number" value={grams} onChange={(e) => setPickerGrams((prev) => ({ ...prev, [f.id]: Number(e.target.value) }))} style={{ ...inputStyle, width: 60, padding: "5px 8px", fontSize: 12.5, flexShrink: 0 }} />
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5, color: "var(--text-dim)", display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <div style={{ fontFamily: "var(--font)", fontSize: 11.5, color: "var(--text-dim)", display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <span style={{ color: "var(--text)" }}>{round(f.kcal * factor)} kcal</span>
                       <span style={{ color: "var(--protein)" }}>P {round(f.p * factor)}g</span>
                       <span style={{ color: "var(--carbs)" }}>C {round(f.c * factor)}g</span>
                       <span style={{ color: "var(--fat)" }}>G {round(f.f * factor)}g</span>
                       <span style={{ color: "var(--accent2)" }}>F {round((f.fiber || 0) * factor)}g</span>
                     </div>
-                    <button onClick={() => addFoodFromPicker(f)} style={{ background: "var(--accent)", border: "none", borderRadius: 7, padding: "5px 10px", display: "flex", alignItems: "center", gap: 4, cursor: "pointer", color: "#07060B", fontWeight: 700, fontSize: 12, flexShrink: 0 }}>
+                    <button onClick={() => addFoodFromPicker(f)} style={{ background: "var(--accent)", border: "none", borderRadius: 18, padding: "5px 10px", display: "flex", alignItems: "center", gap: 4, cursor: "pointer", color: "#0E1116", fontWeight: 600, fontSize: 12, flexShrink: 0 }}>
                       <Plus size={13} /> Agregar
                     </button>
                   </div>
@@ -3769,7 +3826,7 @@ export default function NutriDash() {
         </ModalShell>
       )}
 
-      {/* -------------------- MODAL: EDITAR MISIONES (hoy/ayer) -------------------- */}
+      {/* -------------------- MODAL: EDITAR MISIONES (últimos 7 días) -------------------- */}
       {editMissionsDate && (() => {
         const isToday = editMissionsDate === todayISO();
         const scheduledDay = days.find((d) => d.date === editMissionsDate);
@@ -3777,12 +3834,12 @@ export default function NutriDash() {
         const historyEntry = isToday ? null : nutritionHistory.find((h) => h.date === editMissionsDate);
         const nutritionMeals = isToday ? meals : historyEntry?.meals ?? [];
         return (
-          <ModalShell title={`Misiones — ${isToday ? "Hoy" : "Ayer"} (${formatDateEs(editMissionsDate)})`} onClose={() => setEditMissionsDate(null)}>
+          <ModalShell title={`Misiones — ${isToday ? "Hoy" : "Día anterior"} (${formatDateEs(editMissionsDate)})`} onClose={() => setEditMissionsDate(null)}>
             <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 14, lineHeight: 1.5 }}>
-              Puedes corregir tus checks de este día. Después de hoy y ayer, quedan bloqueados.
+              Puedes corregir tus checks de este día. Los días con más de 7 días de antigüedad quedan bloqueados.
             </div>
 
-            <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Nutrición</div>
+            <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>Nutrición</div>
             {nutritionMeals.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 14 }}>Sin comidas registradas ese día.</div>
             ) : (
@@ -3800,7 +3857,7 @@ export default function NutriDash() {
               </div>
             )}
 
-            <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Entrenamiento</div>
+            <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>Entrenamiento</div>
             {!scheduledDay ? (
               <button
                 onClick={() => toggleQuickRestDay(editMissionsDate)}
@@ -3821,7 +3878,7 @@ export default function NutriDash() {
               </button>
             )}
 
-            <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Pasos</div>
+            <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>Pasos</div>
             <button
               onClick={() => toggleStepsForDate(editMissionsDate)}
               style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, background: "none", border: "none", padding: "6px 0", cursor: "pointer", color: "var(--text)" }}
@@ -3847,7 +3904,7 @@ export default function NutriDash() {
           </Field>
 
           <div style={{ marginTop: 8, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
-            <div style={{ fontSize: 11, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Respaldo de datos</div>
+            <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 4 }}>Respaldo de datos</div>
             <div style={{ fontSize: 11.5, color: "var(--text-dim)", marginBottom: 12, lineHeight: 1.5 }}>
               Descarga toda tu información (perfil, nutrición, entrenamiento, medidas) para guardarla o pasarla a otro dispositivo.
             </div>
@@ -3870,7 +3927,7 @@ export default function NutriDash() {
         >
           {!editingFood ? (
             <>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#0D0B14", border: "1px solid var(--border)", borderRadius: 9, padding: "8px 12px", marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--field)", border: "1px solid var(--border)", borderRadius: 18, padding: "8px 12px", marginBottom: 12 }}>
                 <Search size={15} color="var(--text-dim)" />
                 <input value={editFoodSearch} onChange={(e) => setEditFoodSearch(e.target.value)} placeholder="Buscar alimento a corregir..." style={{ border: "none", background: "transparent", outline: "none", color: "var(--text)", fontSize: 13.5, width: "100%" }} />
               </div>
@@ -3879,7 +3936,7 @@ export default function NutriDash() {
                   <button
                     key={f.id}
                     onClick={() => startEditingFood(f)}
-                    style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--panel2)", cursor: "pointer", color: "var(--text)" }}
+                    style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "9px 10px", borderRadius: 18, border: "1px solid var(--border)", background: "var(--panel2)", cursor: "pointer", color: "var(--text)" }}
                   >
                     <span style={{ fontSize: 13, textAlign: "left" }}>{f.name}</span>
                     <Pencil size={13} color="var(--text-dim)" style={{ flexShrink: 0 }} />
@@ -3906,8 +3963,8 @@ export default function NutriDash() {
                 <Field label="Azúcar (g, opcional)"><input type="number" style={inputStyle} value={editFoodDraft.sugar} onChange={(e) => setEditFoodDraft((d) => ({ ...d, sugar: e.target.value }))} /></Field>
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-                <button onClick={() => { setEditingFood(null); setEditFoodDraft(null); }} style={{ flex: 1, padding: "10px", borderRadius: 9, border: "1px solid var(--border)", background: "transparent", color: "var(--text)", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Atrás</button>
-                <button onClick={saveFoodEdit} style={{ flex: 2, padding: "10px", borderRadius: 9, border: "none", background: "var(--accent2)", color: "#07060B", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Guardar corrección</button>
+                <button onClick={() => { setEditingFood(null); setEditFoodDraft(null); }} style={{ flex: 1, padding: "10px", borderRadius: 18, border: "1px solid var(--border)", background: "transparent", color: "var(--text)", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Atrás</button>
+                <button onClick={saveFoodEdit} style={{ flex: 2, padding: "10px", borderRadius: 18, border: "none", background: "var(--accent2)", color: "#0E1116", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Guardar corrección</button>
               </div>
             </>
           )}
@@ -3918,16 +3975,16 @@ export default function NutriDash() {
       {showScanner && (
         <ModalShell title="Escanear código de barras" onClose={closeScanner}>
           {scanError && (
-            <div style={{ fontSize: 12.5, color: "var(--danger)", background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 9, padding: "10px 12px", marginBottom: 12, lineHeight: 1.5 }}>
+            <div style={{ fontSize: 12.5, color: "var(--danger)", background: "var(--panel2)", border: "1px solid var(--border)", borderRadius: 18, padding: "10px 12px", marginBottom: 12, lineHeight: 1.5 }}>
               {scanError}
             </div>
           )}
 
           {!scannedProduct && !scanError && (
             <>
-              <div style={{ position: "relative", width: "100%", aspectRatio: "1", borderRadius: 12, overflow: "hidden", background: "#000", marginBottom: 10 }}>
+              <div style={{ position: "relative", width: "100%", aspectRatio: "1", borderRadius: 20, overflow: "hidden", background: "#000", marginBottom: 10 }}>
                 <video ref={videoRef} muted playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                <div style={{ position: "absolute", inset: "20% 8%", border: "2px solid var(--accent)", borderRadius: 10, boxShadow: "0 0 0 999px rgba(0,0,0,0.35)" }} />
+                <div style={{ position: "absolute", inset: "20% 8%", border: "2px solid var(--accent)", borderRadius: 18, boxShadow: "0 0 0 999px rgba(0,0,0,0.35)" }} />
               </div>
               <div style={{ fontSize: 11.5, color: "var(--text-dim)", textAlign: "center" }}>
                 {scanLoading ? "Buscando producto..." : "Apunta la cámara al código de barras del producto"}
@@ -3939,13 +3996,13 @@ export default function NutriDash() {
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
                 {scannedProduct.image ? (
-                  <img src={scannedProduct.image} alt="" style={{ width: 48, height: 48, borderRadius: 10, objectFit: "cover", border: "1px solid var(--border)" }} />
+                  <img src={scannedProduct.image} alt="" style={{ width: 48, height: 48, borderRadius: 18, objectFit: "cover", border: "1px solid var(--border)" }} />
                 ) : (
-                  <div style={{ width: 48, height: 48, borderRadius: 10, background: "var(--panel2)", border: "1px solid var(--border)" }} />
+                  <div style={{ width: 48, height: 48, borderRadius: 18, background: "var(--panel2)", border: "1px solid var(--border)" }} />
                 )}
-                <div style={{ fontSize: 14, fontWeight: 700, minWidth: 0 }}>{scannedProduct.name}</div>
+                <div style={{ fontSize: 14, fontWeight: 600, minWidth: 0 }}>{scannedProduct.name}</div>
               </div>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "'JetBrains Mono', monospace", fontSize: 12, marginBottom: 14, color: "var(--text-dim)" }}>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "var(--font)", fontSize: 12, marginBottom: 14, color: "var(--text-dim)" }}>
                 <span style={{ color: "var(--text)" }}>{round(scannedProduct.kcal)} kcal /100g</span>
                 <span style={{ color: "var(--protein)" }}>P {round(scannedProduct.p)}g</span>
                 <span style={{ color: "var(--carbs)" }}>C {round(scannedProduct.c)}g</span>
@@ -3971,7 +4028,7 @@ export default function NutriDash() {
             const g = Number(recentPortionDraft) || 0;
             const factor = g / 100;
             return (
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "'JetBrains Mono', monospace", fontSize: 12, marginBottom: 14, color: "var(--text-dim)" }}>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontFamily: "var(--font)", fontSize: 12, marginBottom: 14, color: "var(--text-dim)" }}>
                 <span style={{ color: "var(--text)" }}>{round(recentPortionFood.kcal * factor)} kcal</span>
                 <span style={{ color: "var(--protein)" }}>P {round(recentPortionFood.p * factor)}g</span>
                 <span style={{ color: "var(--carbs)" }}>C {round(recentPortionFood.c * factor)}g</span>
@@ -4021,7 +4078,7 @@ export default function NutriDash() {
             {mealTemplates.map((t) => {
               const kcal = t.items.reduce((s, i) => s + i.kcal, 0);
               return (
-                <div key={t.id} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", background: "var(--panel2)" }}>
+                <div key={t.id} style={{ border: "1px solid var(--border)", borderRadius: 18, padding: "10px 12px", background: "var(--panel2)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                     <div style={{ fontSize: 13.5, fontWeight: 600 }}>{t.name}</div>
                     <button onClick={() => deleteTemplate(t.id)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--danger)" }}><Trash2 size={14} /></button>
@@ -4029,7 +4086,7 @@ export default function NutriDash() {
                   <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 8 }}>{t.items.length} ingrediente{t.items.length !== 1 ? "s" : ""} · {round(kcal)} kcal</div>
                   <button
                     onClick={() => applyTemplate(templatePickerMealId, t)}
-                    style={{ width: "100%", padding: "8px", borderRadius: 7, border: "none", background: "var(--accent2)", color: "#07060B", fontWeight: 700, fontSize: 12.5, cursor: "pointer" }}
+                    style={{ width: "100%", padding: "8px", borderRadius: 18, border: "none", background: "var(--accent2)", color: "#0E1116", fontWeight: 600, fontSize: 12.5, cursor: "pointer" }}
                   >
                     Usar esta comida
                   </button>
@@ -4100,7 +4157,7 @@ export default function NutriDash() {
               readOnly
               value={code}
               onClick={(e) => e.target.select()}
-              style={{ width: "100%", minHeight: 120, padding: 10, borderRadius: 9, border: "1px solid var(--border)", background: "#0D0B14", color: "var(--text-dim)", fontFamily: "'JetBrains Mono', monospace", fontSize: 10.5, resize: "vertical", marginBottom: 12, boxSizing: "border-box" }}
+              style={{ width: "100%", minHeight: 120, padding: 10, borderRadius: 18, border: "1px solid var(--border)", background: "var(--field)", color: "var(--text-dim)", fontFamily: "var(--font)", fontSize: 10.5, resize: "vertical", marginBottom: 12, boxSizing: "border-box" }}
             />
             <button
               onClick={async () => {
@@ -4126,7 +4183,7 @@ export default function NutriDash() {
               value={importBlockCode}
               onChange={(e) => setImportBlockCode(e.target.value)}
               placeholder="Pega aquí el código..."
-              style={{ width: "100%", minHeight: 100, padding: 10, borderRadius: 9, border: "1px solid var(--border)", background: "#0D0B14", color: "var(--text)", fontFamily: "'JetBrains Mono', monospace", fontSize: 11, resize: "vertical", boxSizing: "border-box" }}
+              style={{ width: "100%", minHeight: 100, padding: 10, borderRadius: 18, border: "1px solid var(--border)", background: "var(--field)", color: "var(--text)", fontFamily: "var(--font)", fontSize: 11, resize: "vertical", boxSizing: "border-box" }}
             />
           </Field>
           <Field label="Nombre del bloque (opcional)">
@@ -4243,10 +4300,10 @@ export default function NutriDash() {
       {/* -------------------- MODAL: AGREGAR EJERCICIO -------------------- */}
       {exercisePickerDayId && (
         <ModalShell title="Agregar ejercicio" onClose={() => setExercisePickerDayId(null)} wide>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#0D0B14", border: "1px solid var(--border)", borderRadius: 9, padding: "8px 12px", marginBottom: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--field)", border: "1px solid var(--border)", borderRadius: 18, padding: "8px 12px", marginBottom: 10 }}>
             <Search size={15} color="var(--text-dim)" />
             <input value={exerciseSearch} onChange={(e) => setExerciseSearch(e.target.value)} placeholder="Buscar ejercicio..." style={{ border: "none", background: "transparent", outline: "none", color: "var(--text)", fontSize: 13.5, width: "100%" }} />
-            <button onClick={() => { setShowExerciseEditor(true); setEditExerciseSearch(""); setEditingExercise(null); }} title="Editar músculos de un ejercicio" style={{ background: "var(--accent2)1A", border: "1px solid var(--accent2)55", borderRadius: 6, cursor: "pointer", color: "var(--accent2)", padding: 4, display: "flex", flexShrink: 0 }}>
+            <button onClick={() => { setShowExerciseEditor(true); setEditExerciseSearch(""); setEditingExercise(null); }} title="Editar músculos de un ejercicio" style={{ background: "color-mix(in srgb, var(--accent2) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--accent2) 33%, transparent)", borderRadius: 6, cursor: "pointer", color: "var(--accent2)", padding: 4, display: "flex", flexShrink: 0 }}>
               <Pencil size={14} />
             </button>
           </div>
@@ -4259,9 +4316,9 @@ export default function NutriDash() {
                   key={g ?? "todos"}
                   onClick={() => setExerciseMuscleFilter(g)}
                   style={{
-                    flexShrink: 0, padding: "6px 12px", borderRadius: 20,
+                    flexShrink: 0, padding: "6px 12px", borderRadius: 28,
                     border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
-                    background: active ? "var(--accent)22" : "var(--panel2)",
+                    background: active ? "color-mix(in srgb, var(--accent) 13%, transparent)" : "var(--panel2)",
                     color: active ? "var(--accent)" : "var(--text-dim)",
                     fontSize: 12, fontWeight: 600, cursor: "pointer",
                   }}
@@ -4272,12 +4329,12 @@ export default function NutriDash() {
             })}
           </div>
 
-          <button onClick={() => setShowCustomExerciseForm((s) => !s)} style={{ width: "100%", padding: "10px", borderRadius: 9, border: "1px dashed var(--border)", background: "transparent", color: "var(--accent2)", fontWeight: 600, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 12 }}>
+          <button onClick={() => setShowCustomExerciseForm((s) => !s)} style={{ width: "100%", padding: "10px", borderRadius: 18, border: "1px dashed var(--border)", background: "transparent", color: "var(--accent2)", fontWeight: 600, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 12 }}>
             {showCustomExerciseForm ? <ChevronUp size={15} /> : <ChevronDown size={15} />} Crear ejercicio nuevo en el catálogo
           </button>
 
           {showCustomExerciseForm && (
-            <div style={{ marginBottom: 14, padding: 14, border: "1px solid var(--border)", borderRadius: 10, background: "var(--panel2)" }}>
+            <div style={{ marginBottom: 14, padding: 14, border: "1px solid var(--border)", borderRadius: 18, background: "var(--panel2)" }}>
               <Field label="Nombre general">
                 <input style={selectStyle} value={customExerciseForm.name} onChange={(e) => setCustomExerciseForm((f) => ({ ...f, name: e.target.value }))} placeholder="Ej. Hack squat" />
               </Field>
@@ -4299,9 +4356,9 @@ export default function NutriDash() {
                         key={g}
                         onClick={() => setCustomExerciseForm((f) => ({ ...f, secondaries: active ? f.secondaries.filter((x) => x !== g) : [...f.secondaries, g] }))}
                         style={{
-                          padding: "5px 10px", borderRadius: 20, fontSize: 11.5, cursor: "pointer",
+                          padding: "5px 10px", borderRadius: 28, fontSize: 11.5, cursor: "pointer",
                           border: `1px solid ${active ? "var(--accent2)" : "var(--border)"}`,
-                          background: active ? "var(--accent2)1A" : "var(--panel2)",
+                          background: active ? "color-mix(in srgb, var(--accent2) 10%, transparent)" : "var(--panel2)",
                           color: active ? "var(--accent2)" : "var(--text-dim)",
                         }}
                       >
@@ -4319,7 +4376,7 @@ export default function NutriDash() {
 
           <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: "40vh", overflowY: "auto", marginBottom: 14 }}>
             {filteredCatalog.map((c) => (
-              <div key={c.id} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", background: "var(--panel2)" }}>
+              <div key={c.id} style={{ border: "1px solid var(--border)", borderRadius: 18, padding: "10px 12px", background: "var(--panel2)" }}>
                 <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 2 }}>
                   {c.name} {c.isCustom && <span style={{ fontSize: 9.5, color: "var(--accent2)", border: "1px solid var(--accent2)", borderRadius: 5, padding: "1px 5px", marginLeft: 6 }}>PROPIO</span>}
                 </div>
@@ -4331,7 +4388,7 @@ export default function NutriDash() {
                     placeholder="Nombre de la variante"
                     style={{ ...selectStyle, flex: 1, padding: "7px 9px", fontSize: 12.5 }}
                   />
-                  <button onClick={() => addExerciseFromPicker(c)} style={{ background: "var(--accent)", border: "none", borderRadius: 7, padding: "0 12px", display: "flex", alignItems: "center", gap: 4, cursor: "pointer", color: "#07060B", fontWeight: 700, fontSize: 12, flexShrink: 0 }}>
+                  <button onClick={() => addExerciseFromPicker(c)} style={{ background: "var(--accent)", border: "none", borderRadius: 18, padding: "0 12px", display: "flex", alignItems: "center", gap: 4, cursor: "pointer", color: "#0E1116", fontWeight: 600, fontSize: 12, flexShrink: 0 }}>
                     <Plus size={13} /> Agregar
                   </button>
                 </div>
@@ -4353,8 +4410,8 @@ export default function NutriDash() {
       {toastMsg && (
         <div style={{
           position: "fixed", bottom: 92, left: "50%", transform: "translateX(-50%)", zIndex: 100,
-          background: "var(--panel)", border: "1px solid var(--success)", color: "var(--text)",
-          padding: "10px 18px", borderRadius: 12, fontSize: 13, fontWeight: 600,
+          background: "#2F3033", border: "none", color: "var(--text)",
+          padding: "10px 18px", borderRadius: 20, fontSize: 13, fontWeight: 600,
           boxShadow: "0 8px 24px rgba(0,0,0,0.5)", display: "flex", alignItems: "center", gap: 8,
           maxWidth: "90vw", textAlign: "center",
         }}>
@@ -4370,7 +4427,7 @@ export default function NutriDash() {
         >
           {!editingExercise ? (
             <>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#0D0B14", border: "1px solid var(--border)", borderRadius: 9, padding: "8px 12px", marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--field)", border: "1px solid var(--border)", borderRadius: 18, padding: "8px 12px", marginBottom: 12 }}>
                 <Search size={15} color="var(--text-dim)" />
                 <input value={editExerciseSearch} onChange={(e) => setEditExerciseSearch(e.target.value)} placeholder="Buscar ejercicio a corregir..." style={{ border: "none", background: "transparent", outline: "none", color: "var(--text)", fontSize: 13.5, width: "100%" }} />
               </div>
@@ -4379,7 +4436,7 @@ export default function NutriDash() {
                   <button
                     key={c.id}
                     onClick={() => startEditingExercise(c)}
-                    style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--panel2)", cursor: "pointer", color: "var(--text)" }}
+                    style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "9px 10px", borderRadius: 18, border: "1px solid var(--border)", background: "var(--panel2)", cursor: "pointer", color: "var(--text)" }}
                   >
                     <div style={{ textAlign: "left", minWidth: 0 }}>
                       <div style={{ fontSize: 13, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</div>
@@ -4406,9 +4463,9 @@ export default function NutriDash() {
                         key={g}
                         onClick={() => setEditExerciseDraft((d) => ({ ...d, secondaries: active ? d.secondaries.filter((x) => x !== g) : [...d.secondaries, g] }))}
                         style={{
-                          padding: "5px 10px", borderRadius: 20, fontSize: 11.5, cursor: "pointer",
+                          padding: "5px 10px", borderRadius: 28, fontSize: 11.5, cursor: "pointer",
                           border: `1px solid ${active ? "var(--accent2)" : "var(--border)"}`,
-                          background: active ? "var(--accent2)1A" : "var(--panel2)",
+                          background: active ? "color-mix(in srgb, var(--accent2) 10%, transparent)" : "var(--panel2)",
                           color: active ? "var(--accent2)" : "var(--text-dim)",
                         }}
                       >
@@ -4419,8 +4476,8 @@ export default function NutriDash() {
                 </div>
               </Field>
               <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-                <button onClick={() => { setEditingExercise(null); setEditExerciseDraft(null); }} style={{ flex: 1, padding: "10px", borderRadius: 9, border: "1px solid var(--border)", background: "transparent", color: "var(--text)", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Atrás</button>
-                <button onClick={saveExerciseEdit} style={{ flex: 2, padding: "10px", borderRadius: 9, border: "none", background: "var(--accent2)", color: "#07060B", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Guardar corrección</button>
+                <button onClick={() => { setEditingExercise(null); setEditExerciseDraft(null); }} style={{ flex: 1, padding: "10px", borderRadius: 18, border: "1px solid var(--border)", background: "transparent", color: "var(--text)", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Atrás</button>
+                <button onClick={saveExerciseEdit} style={{ flex: 2, padding: "10px", borderRadius: 18, border: "none", background: "var(--accent2)", color: "#0E1116", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Guardar corrección</button>
               </div>
             </>
           )}
